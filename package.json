@@ -1,6 +1,6 @@
 {
   "name": "dsh-video-sprite-studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Video-to-sprite studio for DeepSeek Harness: drag in a video, matte the character locally, pick action keyframes, edit game-state segments, and export transparent per-state sprite sheets, Atlases and a ZIP.",
   "license": "MIT",
   "author": "ChunfengIsCat",

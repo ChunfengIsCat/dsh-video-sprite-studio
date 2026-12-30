@@ -35,20 +35,25 @@
 
 ## 安装与启用
 
-- **预构建包（GitHub Release，当前可用）**：下载 [dsh-video-sprite-studio-1.0.0.tgz](https://github.com/ChunfengIsCat/dsh-video-sprite-studio/releases/download/v1.0.0/dsh-video-sprite-studio-1.0.0.tgz)，在 DSH 的 **插件 → 添加插件** 选择本地包；或执行：
+- **预构建包（GitHub Release，当前可用）**：下载 [dsh-video-sprite-studio-1.0.1.tgz](https://github.com/ChunfengIsCat/dsh-video-sprite-studio/releases/download/v1.0.1/dsh-video-sprite-studio-1.0.1.tgz)，在 DSH 的 **插件 → 添加插件** 选择本地包；或执行：
 
   ```sh
-  dsh plugin --profile <你的 profile> add https://github.com/ChunfengIsCat/dsh-video-sprite-studio/releases/download/v1.0.0/dsh-video-sprite-studio-1.0.0.tgz
+  dsh plugin --profile <你的 profile> add https://github.com/ChunfengIsCat/dsh-video-sprite-studio/releases/download/v1.0.1/dsh-video-sprite-studio-1.0.1.tgz
   ```
 
   DSH Desktop 的 profile 是 `desktop`；桌面端更推荐用插件页面安装。
 - **社区插件目录**：已向 `awesome-dsh-plugin` 提交收录；审核合并后会同步到 `dshmarket` 与 DSH Discover，届时可在 **插件 → 发现 / 插件市场** 搜索 `dsh-video-sprite-studio` 安装。
-- **npm（尚未发布）**：npm 官方 registry 要求账号启用 2FA（或使用具备绕过 2FA 权限的 granular access token）才能发布，目前尚未上架；上架后可通过 `dsh plugin --profile <你的 profile> add dsh-video-sprite-studio` 或插件页面安装，现在请使用上面的 Release 预构建包。
+- **npm 包（已发布 `1.0.1`）**：在 DSH 的 **插件 → 添加插件** 输入 `dsh-video-sprite-studio`，或在终端执行：
+
+  ```sh
+  dsh plugin --profile <你的 profile> add dsh-video-sprite-studio
+  ```
+
 - **从源码 / 本地开发**：在终端执行 `dsh plugin --profile <profile> add link:<本目录绝对路径>`，或在 DSH 插件页面选择本地目录。
 
 插件声明了 `dsh.bundle.patch`、`dsh.client` 和 `engines.dsh`。通过插件页面安装后无需重启即可通过 Client HMR 加载；如当前页面未出现入口，刷新或重新打开 DSH 即可。
 
-> pnpm 可能暂时忽略刚发布不满 24 小时的版本。如果无法直接解析到 `1.0.0`，请把安装目标写成 `dsh-video-sprite-studio@1.0.0`，或使用上面的 Release 预构建包。
+> pnpm 可能暂时忽略刚发布不满 24 小时的版本。如果无法直接解析到 `1.0.1`，请把安装目标写成 `dsh-video-sprite-studio@1.0.1`，或使用上面的 Release 预构建包。
 
 ## 环境要求
 
