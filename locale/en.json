@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Video sprite studio",
+    "description": "Open the sidebar entry \"Sprite studio\" to drag in a video, matte its character locally, pick action keyframes, split the clip into editable game-state animations, and export per-state transparent sprite sheets, Aseprite-style frame JSON, individual PNG frames, an Atlas and a ZIP. Processing stays on this computer using FFmpeg and Python (numpy, Pillow, optional OpenCV); no cloud upload. Auto state labels are editable suggestions, so review frames and boundaries before importing assets into a game."
+  }
+}

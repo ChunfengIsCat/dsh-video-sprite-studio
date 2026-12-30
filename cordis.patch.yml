@@ -1,0 +1,4 @@
+- insert:
+    - id: video-sprite-studio
+      name: 'dsh-video-sprite-studio'
+      config: {}

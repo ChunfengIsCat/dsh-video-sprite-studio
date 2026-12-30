@@ -1,0 +1,70 @@
+{
+  "name": "dsh-video-sprite-studio",
+  "version": "1.0.0",
+  "description": "Video-to-sprite studio for DeepSeek Harness: drag in a video, matte the character locally, pick action keyframes, edit game-state segments, and export transparent per-state sprite sheets, Atlases and a ZIP.",
+  "license": "MIT",
+  "author": "ChunfengIsCat",
+  "homepage": "https://github.com/ChunfengIsCat/dsh-video-sprite-studio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChunfengIsCat/dsh-video-sprite-studio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ChunfengIsCat/dsh-video-sprite-studio/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "sprite-sheet",
+    "sprite-animation",
+    "video-to-sprite",
+    "keyframe",
+    "game-assets",
+    "character-matting",
+    "chroma-key",
+    "ffmpeg",
+    "opencv",
+    "web-ui"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "python",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "assets/screenshots",
+    "screenshots.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:python": "python tests/test_python_pipeline.py"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
