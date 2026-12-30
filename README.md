@@ -43,12 +43,12 @@
 
   DSH Desktop 的 profile 是 `desktop`；桌面端更推荐用插件页面安装。
 - **社区插件目录**：已向 `awesome-dsh-plugin` 提交收录；审核合并后会同步到 `dshmarket` 与 DSH Discover，届时可在 **插件 → 发现 / 插件市场** 搜索 `dsh-video-sprite-studio` 安装。
-- **npm（尚未发布）**：发布后可通过 `dsh plugin --profile <你的 profile> add dsh-video-sprite-studio` 或插件页面安装；目前请使用上面的 Release 预构建包。
+- **npm（尚未发布）**：npm 官方 registry 要求账号启用 2FA（或使用具备绕过 2FA 权限的 granular access token）才能发布，目前尚未上架；上架后可通过 `dsh plugin --profile <你的 profile> add dsh-video-sprite-studio` 或插件页面安装，现在请使用上面的 Release 预构建包。
 - **从源码 / 本地开发**：在终端执行 `dsh plugin --profile <profile> add link:<本目录绝对路径>`，或在 DSH 插件页面选择本地目录。
 
 插件声明了 `dsh.bundle.patch`、`dsh.client` 和 `engines.dsh`。通过插件页面安装后无需重启即可通过 Client HMR 加载；如当前页面未出现入口，刷新或重新打开 DSH 即可。
 
-> 通过 npm 发布后，新版本可能处于 pnpm 的默认发布等待期（通常 24 小时）；如无法立即安装，可改用明确版本号或 Release 预构建包。
+> pnpm 可能暂时忽略刚发布不满 24 小时的版本。如果无法直接解析到 `1.0.0`，请把安装目标写成 `dsh-video-sprite-studio@1.0.0`，或使用上面的 Release 预构建包。
 
 ## 环境要求
 
