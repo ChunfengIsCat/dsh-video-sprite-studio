@@ -22,6 +22,20 @@ window.__ModuleLoader__.load({
       despill: true, cleanup: true, sensitivity: 0.5,
     };
     const DEFAULT_EXPORT = { keyOnly: true, trimMode: 'state', padding: 2, columns: 0 };
+    const resetExtractionDraft = (previous, source, defaults) => ({
+      ...previous,
+      fps: defaults.fps,
+      maxFrames: defaults.maxFrames,
+      maxEdge: defaults.maxEdge,
+      startSec: defaults.startSec ?? 0,
+      endSec: source?.duration ?? defaults.endSec,
+      matteMode: defaults.matteMode,
+      bgColor: defaults.bgColor,
+      tolerance: defaults.tolerance,
+      feather: defaults.feather,
+      despill: defaults.despill !== false,
+      cleanup: defaults.cleanup !== false,
+    });
     const PRESET_ORDER = ['idle', 'move', 'attack', 'hurt', 'skill', 'custom'];
     const PRESET_META = {
       idle: { label: '待机', color: '#5b8ff9' },
@@ -43,6 +57,42 @@ window.__ModuleLoader__.load({
       ['global', '全局统一裁剪'],
       ['none', '保持采样画布'],
     ];
+    const FX_STYLE_META = {
+      flame: { label: '像素火焰', color: '#ff7a2f', tailSeconds: 0.26 },
+      slash: { label: '像素刀光', color: '#55d7ff', tailSeconds: 0.2 },
+      lightning: { label: '像素雷电', color: '#ffe066', tailSeconds: 0.16 },
+      impact: { label: '像素冲击', color: '#f56c9a', tailSeconds: 0.12 },
+      wind: { label: '像素气流', color: '#7ee6c4', tailSeconds: 0.34 },
+      energy: { label: '能量粒子', color: '#9a7bff', tailSeconds: 0.3 },
+    };
+    const FX_STYLE_ORDER = Object.keys(FX_STYLE_META);
+    const FX_ELEMENT_PRESETS = ['拳头', '腿', '剑', '武器', '自定义'];
+    const ANORMAL_RUNTIME_URL = '/video-sprite-studio/vendor/anormal/runtime.js?v=brush-8';
+    const ANORMAL_THEME_LABELS = {
+      fire: '火焰', ice: '冰霜', lightning: '雷电', holy: '神圣', shadow: '暗影',
+      arcane: '奥术', melee: '近战', weapon_martial: '武器武技',
+      explosion_impact: '爆炸冲击', water_nature_scifi: '自然科技',
+    };
+    const ANORMAL_PHASE_LABELS = {
+      anticipation: '起势', process: '过程', dissipation: '消散', composite: '复合',
+    };
+    const ANORMAL_BRUSH_FALLBACK = [
+      { id: 'crescent_blade', name: '月牙斩刃', description: '弓形单刃：顺轨迹流线，凹刃切尾向两端收锋，冷银白刃口。' },
+      { id: 'arc_lightning', name: '高压电弧', description: '冷白主雷 + 不对称折线短叉与细刺；闪电缺口断续，深夜蓝暗边。' },
+      { id: 'flame_ribbon', name: '炽焰火舌', description: '主焰下缘橙红热浪 + 根部粗、尖端细的曲卷火舌，金白焰心配半透明外焰。' },
+      { id: 'ink_brush', name: '水墨飞白', description: '墨团带断续飞白与淡墨灰阶，外缘拖出参差枯笔；近黑墨色、米白锋边。' },
+      { id: 'shard_edge', name: '晶刃破片', description: '沿轨迹由大到小的菱形/三角硬切晶阵，冰白高光边与顺向飞散碎晶。' },
+    ];
+    let anormalRuntimePromise = null;
+    function loadAnormalRuntime() {
+      if (!anormalRuntimePromise) {
+        anormalRuntimePromise = import(ANORMAL_RUNTIME_URL).catch((error) => {
+          anormalRuntimePromise = null;
+          throw error;
+        });
+      }
+      return anormalRuntimePromise;
+    }
     const ALLOWED_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi'];
 
     /* i18n-ignore-start */
@@ -89,6 +139,8 @@ window.__ModuleLoader__.load({
       '复杂实拍背景建议使用「主体识别」；纯色背景可用「纯色 / 绿幕」并微调颜色与容差。': 'Use Subject cutout for complex footage; for a solid backdrop pick Chroma and tune color and tolerance.',
       '提取角色与关键帧': 'Extract character & keyframes',
       '应用设置并重新提取': 'Apply settings & re-extract', '正在提取…': 'Extracting…',
+      '重置设置': 'Reset settings',
+      '已恢复默认提取设置，点击“应用设置并重新提取”后生效。': 'Default extraction settings restored. Click “Apply settings & re-extract” to use them.',
       '全部在本机处理，结果保存在本地项目目录。': 'Everything runs locally; results stay in your local project folder.',
       '正在取消…': 'Cancelling…', '取消任务': 'Cancel job', '处理中': 'Processing',
       '上次处理已中断': 'Previous run interrupted',
@@ -168,6 +220,98 @@ window.__ModuleLoader__.load({
       '提取中': 'Extracting', '读取项目失败：{n0}': 'Could not load project: {n0}',
       '正在加载项目…': 'Loading project…', '正在加载…': 'Loading…',
       '当前没有关键帧': 'No keyframes in this view', '查看全部帧': 'Show all frames',
+      '动作特效': 'Action effects',
+      '在所选动作首帧框选拳头、腿、剑等元素，跟踪连续帧轨迹并生成特效脚本。': 'Box an element such as a fist, leg or sword on the first frame of the selected action, track it through the sequence, and generate an effect.',
+      '在首帧拖拽框选元素': 'Drag on the first frame to box an element',
+      '已框选 · 可重新拖拽': 'Selected · drag again to replace',
+      '元素名称': 'Element name', '特效风格': 'Effect style', '主色': 'Color',
+      '拖尾宽度': 'Trail width', '特效强度': 'Intensity',
+      '导出特效脚本包 ZIP': 'Export effect script ZIP', '打包中…': 'Building ZIP…',
+      '下载特效脚本包': 'Download effect scripts', '重新框选': 'Reselect', '删除特效': 'Delete effect',
+      '已跟踪 {n0} 帧 · 平均置信度 {n1}% · 位移 {n2} px': '{n0} frames tracked · average confidence {n1}% · displacement {n2} px',
+      '该动作只有 1 帧，无法计算连续轨迹，请选择至少包含 2 帧的动作。': 'This action has only one frame. Select an action with at least two frames to track a trajectory.',
+      '请先在首帧画面上拖拽框选要跟踪的元素。': 'Drag a box around the element to track on the first frame first.',
+      '框选区域太小，请拖拽框住完整元素。': 'The selection is too small. Drag to enclose the whole element.',
+      '轨迹已生成，可切换风格、颜色后导出。': 'Trajectory ready. Adjust the style or color, then export.',
+      '特效脚本包已生成，可下载 ZIP。': 'Effect script ZIP is ready to download.',
+      '跟踪失败：{n0}': 'Tracking failed: {n0}', '导出特效失败：{n0}': 'Effect export failed: {n0}',
+      '删除特效失败：{n0}': 'Could not delete effect: {n0}',
+      '已删除该动作的特效记录。': 'The effect record for this action was removed.',
+      '正在跟踪元素轨迹…': 'Tracking the selected element…',
+      'Godot 4 + Unity C# + 轨迹 JSON': 'Godot 4 + Unity C# + trajectory JSON',
+      '火焰拖尾': 'Flame trail', '刀光弧线': 'Blade arc', '雷电链': 'Lightning chain',
+      '冲击火花': 'Impact sparks', '气流拖尾': 'Wind trail', '能量粒子': 'Energy particles',
+      '拳头': 'Fist', '腿': 'Leg', '剑': 'Sword', '武器': 'Weapon', '自定义': 'Custom',
+      '跟踪置信度偏低：目标可能被遮挡、移出画面或外观变化较大。建议换一段元素连续可见的动作，或暂停后拖动圆点逐帧修正轨迹。': 'Tracking confidence is low: the target may be occluded, leave the frame or change shape. Try an action where it stays visible, or pause and drag the dot to correct frames.',
+      '部分帧置信度较低：元素可能被遮挡或发生形变，请检查轨迹；可暂停后拖动画面上的圆点逐帧修正，或重新框选更紧的元素范围。': 'Some frames have low confidence: the element may be occluded or change shape. Pause and drag the dot to correct frames, or box the element more tightly and track again.',
+      '预览帧': 'Preview frame', '平均置信度': 'Average confidence', '位移': 'Displacement',
+      '特效脚本包已生成': 'Effect script ZIP ready', '删除中…': 'Deleting…',
+      '导出内容包括完整轨迹 JSON、Godot 4 分层像素绘制脚本和 Unity 运行时像素纹理脚本。': 'Includes the full trajectory JSON, a layered pixel-art Godot 4 script, and a Unity runtime pixel-texture script.',
+      '拖动圆点修正当前帧': 'Drag the dot to correct this frame',
+      '尽量贴紧元素框选，让框的中心落在元素上': 'Box the element tightly so the box centre sits on it',
+      '播放特效预览': 'Playing effect preview',
+      '预览结束': 'Preview ended', '重播': 'Replay',
+      '轨迹已修正，请重新导出特效脚本包。': 'Trajectory corrected. Export the effect ZIP again.',
+      '轨迹修正保存失败：{n0}': 'Could not save trajectory correction: {n0}',
+      '像素火焰': 'Pixel flame', '像素刀光': 'Pixel blade arc', '像素雷电': 'Pixel lightning',
+      '像素冲击': 'Pixel impact', '像素气流': 'Pixel wind',
+      '手动逐帧编排：在画面上拖动标记设置特效位置，用上一帧/下一帧逐帧定位，不自动跟踪。': 'Manual frame-by-frame authoring: drag the marker on the frame to place the effect, and use Previous / Next frame instead of auto tracking.',
+      '手动逐帧编排画布': 'Manual frame-by-frame effect canvas',
+      '拖动标记设置当前帧位置': 'Drag the marker to set this frame’s position',
+      '暂停后拖动圆点，逐帧设置位置': 'Pause, then drag the dot to place each frame',
+      '预览结束，点击画面或修改参数继续编辑': 'Preview ended. Click the canvas or edit a setting to return to editing.',
+      '淡入 / 淡出同时控制成形、透明度与像素消散；设为 0 会立即出现或消失。': 'Fade in and fade out also drive growth, opacity and pixel dissolve. Set either to 0 for an instant appearance or disappearance.',
+      '自动方向': 'Auto direction', '方向（度）': 'Direction (deg)',
+      '拖动旋转特效方向（按住 Shift 吸附 15°）': 'Drag to rotate the effect; hold Shift to snap to 15°',
+      '0° 向右、顺时针增大。自动方向由轨迹推算（火焰默认向上）；拖动画面上的箭头可旋转方向，按住 Shift 吸附 15°。取消自动或拖动箭头后会保存为手动方向。': '0° points right and angles increase clockwise. Auto direction follows the trajectory (flames point up by default). Drag the arrow on the canvas to rotate it; hold Shift to snap to 15°. Unchecking Auto or dragging the arrow saves a manual direction.',
+      '方向已保存。': 'Direction saved.', '已切换为自动方向。': 'Switched to auto direction.',
+      '已切换为手动方向，拖动箭头或输入角度调整。': 'Switched to manual direction. Drag the arrow or enter an angle to adjust.',
+      '方向保存失败，已恢复原方向。': 'Could not save the direction. The previous direction was restored.',
+      '渲染引擎': 'Rendering engine', '原生像素引擎': 'Native pixel engine',
+      'Anormal VFX 预设': 'Anormal VFX preset', '预设加载失败': 'Could not load presets',
+      '正在加载预设…': 'Loading presets…',
+      'Anormal VFX 预设加载失败：{n0}': 'Could not load Anormal VFX presets: {n0}',
+      'Anormal VFX 预设渲染失败：{n0}': 'Could not render the Anormal VFX preset: {n0}',
+      '正在准备预设帧…': 'Preparing preset frames…',
+      'Anormal 预设自带造型与内部动画；像素块大小控制整体缩放，主色、方向、生命周期和逐帧轨迹仍可调整。': 'Anormal presets provide their own shape and internal animation. Pixel size controls overall scale; colour, direction, lifecycle and per-frame trajectory remain adjustable.',
+      '像素大小（缩放）': 'Pixel size (scale)',
+      '0° 向右、顺时针增大。自动方向保持 Anormal 预设的原始朝向；拖动箭头或输入角度后会整张旋转并保存为手动方向，按住 Shift 吸附 15°。': '0° points right and angles increase clockwise. Auto direction keeps the preset’s canonical orientation. Dragging the arrow or entering an angle rotates the whole preset and saves a manual direction; hold Shift to snap to 15°.',
+      'Anormal VFX 预设帧已烘焙进导出包：Godot/Unity 播放脚本会跟随轨迹、缩放、旋转并按生命周期淡入淡出；逐像素消散在导出脚本中以透明度淡出近似。': 'Anormal VFX preset frames are baked into the export bundle. Godot and Unity players follow the trajectory, scale and rotation and fade with the lifecycle; per-pixel dissolve is approximated by alpha fade in the exported players.',
+      '画线生成轨迹': 'Draw trajectory', '退出画线': 'Exit drawing', '撤销画线': 'Undo drawing',
+      '在画面上按住并画线，松开后自动平滑并分配到首尾帧；画线会替换当前轨迹，可随时撤销。': 'Press and draw a stroke on the canvas. On release it is smoothed and distributed across the first–last frames, replacing the current trajectory. You can undo it at any time.',
+      '也可以直接在画面上画一笔，自动生成整条逐帧轨迹。': 'You can also draw one stroke on the canvas to generate the entire per-frame trajectory.',
+      '按住并拖动鼠标或触控笔，在画面上画线生成轨迹': 'Press and drag with the mouse or pen on the canvas to draw a trajectory.',
+      '线条太短，请在画面上拖动绘制更长的一笔。': 'The stroke is too short. Drag a longer stroke on the canvas.',
+      '已按笔迹生成 {n0} 个轨迹点。': 'Generated {n0} trajectory points from the stroke.',
+      '已撤销画线生成。': 'Stroke-generated trajectory undone.',
+      'Anormal 轨迹笔触': 'Anormal trajectory stroke', '笔触类型': 'Stroke type',
+      '正在沿轨迹生成笔触…': 'Generating the stroke along the trajectory…',
+      '轨迹笔触渲染失败：{n0}': 'Could not render the trajectory stroke: {n0}',
+      '当前轨迹过短：点击“画线生成轨迹”，在画面上画一笔。': 'The trajectory is too short. Click “Draw trajectory” and draw a longer stroke on the canvas.',
+      '五种笔触各有独立的骨架、刃口、飞白与切面；主色作为基调，冷白电芯、金白焰心、墨色与冰青晶面会按类型变化。': 'Each brush has its own skeleton, edge, dry-brush gaps and facets. The chosen base colour sets the tone, while cold-white lightning cores, gold flame hearts, ink tones and ice-cyan crystal faces vary by type.',
+      '笔触宽度': 'Stroke width',
+      '轨迹笔触会沿画线方向从起点生长到终点，再按生命周期淡出；导出包包含烘焙的笔触帧图集与 Godot/Unity 播放脚本。': 'The trajectory stroke grows from the start to the end of the drawn line and then fades with the lifecycle. The export bundle contains a baked brush-frame sheet plus Godot and Unity players.',
+      '月牙斩刃': 'Crescent blade', '高压电弧': 'Arc lightning', '炽焰火舌': 'Flame ribbon',
+      '水墨飞白': 'Ink brush', '晶刃破片': 'Shard edge',
+      '火焰': 'Fire', '冰霜': 'Ice', '雷电': 'Lightning', '神圣': 'Holy', '暗影': 'Shadow',
+      '奥术': 'Arcane', '近战': 'Melee', '武器武技': 'Weapon arts', '爆炸冲击': 'Explosion & impact',
+      '自然科技': 'Nature & tech', '起势': 'Anticipation', '过程': 'Process', '消散': 'Dissipation', '复合': 'Composite',
+      '像素块大小': 'Pixel block size', '循环播放': 'Loop playback', '生命周期': 'Lifecycle',
+      '存留时间（秒）': 'Lifetime (sec)', '延迟（秒）': 'Delay (sec)', '淡入（秒）': 'Fade in (sec)', '淡出（秒）': 'Fade out (sec)',
+      '手动逐帧': 'Manual frames', '手动轨迹已保存。': 'Manual trajectory saved.',
+      '第 {n0} 帧位置已保存。': 'Frame {n0} position saved.',
+      '第 {n0} 帧': 'Frame {n0}',
+      '首帧': 'First frame', '尾帧': 'Last frame', '特效首帧': 'Effect first frame', '特效尾帧': 'Effect last frame',
+      '每个动作可添加多个特效，逐帧拖动标记定位；首尾帧只限定轨迹，淡入淡出独立控制。': 'Add multiple effects per action and drag the marker frame by frame; the first and last frames limit trajectory sampling only, while fades stay independent.',
+      '首尾帧只限定轨迹采样范围；淡入淡出由生命周期独立控制，超过尾帧时会停在最后位置继续播放并淡出。': 'First and last frames limit trajectory sampling only. Fades are controlled independently by lifecycle; past the last frame the effect holds its final position and keeps playing while fading out.',
+      '动作特效列表': 'Action effects', '切换到此特效': 'Switch to this effect',
+      '新建特效': 'New effect', '新建中…': 'Creating…', '特效': 'Effect',
+      '已新建特效并切换过去。': 'New effect created and selected.',
+      '特效范围已更新；淡入淡出保持不变。': 'Effect frame range updated; fade settings unchanged.',
+      '已删除该特效。': 'Effect deleted.',
+      '轨迹保存失败：{n0}': 'Could not save trajectory: {n0}', '特效创建失败：{n0}': 'Could not create effect: {n0}',
+      '已删除该动作的特效记录，可重新手动编排。': 'The effect record was removed. You can author it manually again.',
+      '分层像素特效：火焰与热烟、月牙刀光与火星、分叉雷链、星爆冲击、旋风气流和星核能量；淡入时从目标点成形，淡出时像素消散，生命周期与尾帧独立。': 'Layered pixel VFX: flame and hot smoke, crescent slash with sparks, forked lightning, star-burst impact, swirling wind and an energy core. It grows from the target point on fade-in and dissolves into pixels on fade-out, independent of the tail frame.',
     };
     const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]));
     /* i18n-ignore-end */
@@ -333,6 +477,10 @@ window.__ModuleLoader__.load({
           return h('svg', { ...common, viewBox: '0 0 16 16' }, h('path', { d: 'M8 1.8 14.2 8 8 14.2 1.8 8 8 1.8z', fill: filled ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' }));
         case 'merge':
           return h('svg', common, h('path', { ...stroke, d: 'M5 8h6m0 0L8.5 5.5M11 8 8.5 10.5M19 12H5m0 0 2.5-2.5M5 12l2.5 2.5' }));
+        case 'pen':
+          return h('svg', common, h('path', { ...stroke, d: 'M4 20l4.3-1.1L18.5 8.7a2 2 0 0 0 0-2.8l-.4-.4a2 2 0 0 0-2.8 0L5.1 15.7 4 20zM13.9 6.9l3.2 3.2' }));
+        case 'undo':
+          return h('svg', common, h('path', { ...stroke, d: 'M8.6 7.5H14a5 5 0 0 1 0 10h-2.8M8.6 7.5 12 4M8.6 7.5 12 11' }));
         default:
           return null;
       }
@@ -413,6 +561,10 @@ window.__ModuleLoader__.load({
 .vss-btn--sm { height: 26px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; gap: 4px; }
 .vss-btn--icon { width: 30px; padding: 0; }
 .vss-btn--full { width: 100%; height: 36px; }
+.vss-settings-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vss-settings-actions .vss-btn { height: 36px; }
+.vss-settings-actions .vss-btn--primary { flex: 1 1 176px; min-width: 0; }
+.vss-settings-actions .vss-settings-reset { flex: 0 0 auto; padding: 0 10px; font-size: 12px; }
 .vss-spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: vss-spin .8s linear infinite; flex: none; }
 @keyframes vss-spin { to { transform: rotate(360deg); } }
 .vss-card { background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; padding: 15px 16px; min-width: 0; }
@@ -461,9 +613,10 @@ window.__ModuleLoader__.load({
 .vss-recent-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .vss-recent-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vss-recent-meta { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vss-workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 16px; align-items: start; }
+.vss-workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 14px 16px; align-items: start; }
 .vss-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .vss-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.vss-workspace-full { margin-top: 14px; min-width: 0; }
 .vss-source-name { font-size: 12.5px; font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
 .vss-meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; margin-bottom: 12px; }
 .vss-meta-item { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -575,7 +728,12 @@ window.__ModuleLoader__.load({
 .vss-slider-inline { display: flex; align-items: center; gap: 9px; flex: 1 1 230px; min-width: 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .vss-slider-inline .vss-range { flex: 1; min-width: 80px; }
 .vss-state-layout { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 14px; align-items: start; }
-.vss-state-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vss-state-list { display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  max-height: clamp(280px, 50vh, 440px); overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; scrollbar-gutter: stable; }
+.vss-state-list::-webkit-scrollbar { width: 6px; }
+.vss-state-list::-webkit-scrollbar-track { background: transparent; }
+.vss-state-list::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2); border-radius: 999px; }
 .vss-state-row { position: relative; border: 1px solid var(--dsw-alias-border-l1); border-left: 3px solid var(--vss-state-color); border-radius: 10px; padding: 9px 11px 8px;
   background: var(--dsw-alias-bg-layer-1); min-width: 0; transition: border-color .12s ease, background .12s ease; }
 .vss-state-row:hover { border-color: var(--dsw-alias-border-l2); border-left-color: var(--vss-state-color); }
@@ -608,6 +766,12 @@ window.__ModuleLoader__.load({
 .vss-preview-foot-info { font-size: 11.5px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-align: right; line-height: 1.4; }
 .vss-preview-pill { position: absolute; left: 6px; top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, transparent); color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); pointer-events: none; }
 .vss-export-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px 14px; margin-bottom: 12px; }
+.vss-export-card .vss-export-grid { grid-template-columns: 1fr; gap: 10px; }
+.vss-export-card .vss-export-summary { flex-direction: column; align-items: stretch; gap: 9px; }
+.vss-export-card .vss-export-summary .vss-btn { width: 100%; }
+.vss-export-card .vss-result-actions { width: 100%; }
+.vss-export-card .vss-result-actions .vss-btn { flex: 1 1 auto; }
+.vss-export-card .vss-sheet-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 .vss-export-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 .vss-export-summary strong { font-weight: 600; font-size: 12.5px; }
@@ -633,6 +797,98 @@ window.__ModuleLoader__.load({
 .vss-sheet-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .vss-sheet-meta strong { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vss-sheet-meta span { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vss-fx-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 11px; padding: 7px 8px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.vss-fx-tab { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 5px 9px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11.5px; line-height: 1.35; cursor: pointer; }
+.vss-fx-tab:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-1)); }
+.vss-fx-tab[data-active="true"] { color: var(--dsw-alias-label-primary); font-weight: 650;
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 48%, var(--dsw-alias-border-l1));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-layer-1)); }
+.vss-fx-tab:disabled { opacity: .55; cursor: not-allowed; }
+.vss-fx-tab:focus-visible, .vss-fx-add:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.vss-fx-tab-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .16); }
+.vss-fx-tab-name { max-width: 115px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vss-fx-tab-range { font-size: 10.5px; font-weight: 400; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.vss-fx-tab[data-active="true"] .vss-fx-tab-range { color: color-mix(in srgb, var(--dsw-alias-brand-primary) 68%, var(--dsw-alias-label-secondary)); }
+.vss-fx-tab ~ .vss-fx-add { margin-left: auto; }
+.vss-fx-add { border-style: dashed; }
+.vss-fx-range-hint { margin-top: -3px; line-height: 1.55; }
+.vss-fx-lifecycle-hint { margin-top: -3px; line-height: 1.55; }
+.vss-fx-direction-hint { margin-top: -3px; line-height: 1.55; }
+.vss-anormal-preset { display: flex; flex-direction: column; gap: 6px; }
+.vss-fx-preset-hint { margin-top: -2px; line-height: 1.55; }
+.vss-fx-preset-error { margin-top: -2px; line-height: 1.55; color: var(--dsw-alias-state-error-primary); }
+.vss-fx-brush-empty { margin-top: -2px; line-height: 1.55; color: var(--dsw-alias-state-warn-primary); }
+.vss-fx-direction-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.vss-fx-auto-direction { flex: 1 1 120px; min-height: 37px; }
+.vss-fx-direction-number { flex: 0 0 118px; width: 118px; }
+.vss-fx-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.85fr); gap: 16px; align-items: start; }
+.vss-fx-visual { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.vss-fx-spatial-controls { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 2px; }
+.vss-fx-draw-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.vss-fx-draw-hint { flex: 1 1 100%; line-height: 1.55; margin-top: -2px; }
+.vss-fx-stage { position: relative; width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none;
+  background-color: var(--dsw-alias-bg-base);
+  background-image: linear-gradient(45deg, color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-secondary) 10%, transparent) 75%);
+  background-size: 14px 14px; background-position: 0 0, 0 7px, 7px -7px, -7px 0; }
+.vss-fx-stage:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.vss-fx-stage--drawing { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 72%, transparent); }
+.vss-fx-frame, .vss-fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.vss-fx-frame { object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.vss-fx-canvas { pointer-events: none; }
+.vss-fx-stage-pill { position: absolute; left: 8px; top: 8px; z-index: 3; padding: 3px 8px; border-radius: 999px; font-size: 11px; color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, transparent); border: 1px solid var(--dsw-alias-border-l1); backdrop-filter: blur(4px); pointer-events: none; }
+.vss-fx-select-box { position: absolute; z-index: 2; border: 2px solid var(--vss-fx-color, var(--dsw-alias-brand-primary)); border-radius: 4px; pointer-events: none;
+  background: color-mix(in srgb, var(--vss-fx-color, var(--dsw-alias-brand-primary)) 12%, transparent);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.25); }
+.vss-fx-select-tag { position: absolute; left: 2px; top: 2px; max-width: calc(100% - 4px); padding: 1px 5px; border-radius: 4px; font-size: 10.5px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: #fff; background: color-mix(in srgb, var(--vss-fx-color, var(--dsw-alias-brand-primary)) 78%, #000); }
+.vss-fx-point-handle { position: absolute; z-index: 4; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; pointer-events: none;
+  background: color-mix(in srgb, var(--vss-fx-color, var(--dsw-alias-brand-primary)) 62%, #fff);
+  border: 2px solid #fff; box-shadow: 0 0 0 2px var(--vss-fx-color, var(--dsw-alias-brand-primary)), 0 2px 8px rgba(0,0,0,.45); }
+.vss-fx-direction { position: absolute; z-index: 5; width: 0; height: 0; transform-origin: 0 0; pointer-events: none; will-change: transform; }
+.vss-fx-direction-line { position: absolute; left: 12px; top: -1px; width: 42px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, rgba(255,255,255,.55), #fff 72%, var(--vss-fx-color, var(--dsw-alias-brand-primary)));
+  box-shadow: 0 0 0 1px rgba(10,6,18,.55), 0 2px 5px rgba(0,0,0,.4); }
+.vss-fx-direction-line::after { content: ''; position: absolute; right: -8px; top: 50%; transform: translateY(-50%);
+  border-left: 9px solid #fff; border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  filter: drop-shadow(0 0 1px rgba(10,6,18,.75)); }
+.vss-fx-direction-handle { position: absolute; left: 68px; top: -14px; width: 28px; height: 28px; padding: 0; border-radius: 50%;
+  border: 2px solid #fff; background: color-mix(in srgb, var(--vss-fx-color, var(--dsw-alias-brand-primary)) 72%, #fff);
+  box-shadow: 0 0 0 2px rgba(12,8,20,.65), 0 3px 9px rgba(0,0,0,.45); cursor: grab; touch-action: none; pointer-events: auto; }
+.vss-fx-direction-handle > span { position: absolute; inset: 6px; border-radius: 50%; border: 1px solid rgba(255,255,255,.78); }
+.vss-fx-direction-handle:hover:not(:disabled) { filter: brightness(1.1); }
+.vss-fx-direction-handle:active:not(:disabled) { cursor: grabbing; }
+.vss-fx-direction-handle:disabled { opacity: .45; cursor: not-allowed; }
+.vss-fx-direction-handle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.vss-fx-stroke { position: absolute; inset: 0; z-index: 7; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.vss-fx-stroke-shadow { stroke: rgba(8, 5, 14, .78); stroke-width: 6px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.vss-fx-stroke-line { stroke: #fff; stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--vss-fx-color, #fff) 75%, transparent)); }
+.vss-fx-stage-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.vss-fx-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; align-items: start; min-width: 0; }
+.vss-fx-control-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.vss-fx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.vss-fx-actions .vss-btn { height: 34px; }
+.vss-fx-actions .vss-btn--primary { flex: 1 1 120px; }
+.vss-fx-actions .vss-btn--fx-export { flex: 1 1 160px; }
+.vss-fx-next { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 42%, var(--dsw-alias-border-l1)); color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.vss-fx-next:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-layer-1)); border-color: var(--dsw-alias-brand-primary); }
+.vss-fx-loop { align-self: end; min-height: 30px; }
+.vss-fx-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-2); font-size: 11.5px; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
+.vss-fx-stats strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.vss-fx-export { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 9px 10px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, var(--dsw-alias-border-l1));
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 6%, var(--dsw-alias-bg-layer-1)); }
+.vss-fx-export-meta { min-width: 0; }
+.vss-fx-export-meta strong { display: block; font-size: 12px; font-weight: 600; }
+.vss-fx-export-meta span { display: block; font-size: 11px; color: var(--dsw-alias-label-secondary); margin-top: 1px; }
+.vss-fx-style-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .vss-setup-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 38px 22px; }
 .vss-setup-card h3 { margin: 0; font-size: 16px; font-weight: 650; }
 .vss-setup-card p { margin: 0; max-width: 460px; font-size: 12.5px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
@@ -657,11 +913,21 @@ window.__ModuleLoader__.load({
   .vss-preview-stage { height: 132px; }
   .vss-state-preview .vss-hint { display: none; }
 }
+@media (max-width: 1280px) {
+  .vss-fx-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .vss-fx-controls { grid-template-columns: 1fr; }
+}
 @media (max-width: 960px) {
   .vss-workspace { grid-template-columns: 1fr; }
-  .vss-side { display: grid; grid-template-columns: 1fr; }
+  .vss-side, .vss-main { display: contents; }
+  .vss-side > *, .vss-main > * { min-width: 0; }
+  .vss-main > * { order: 1; }
+  .vss-side > .vss-export-card { order: 2; }
   .vss-preview-grid { grid-template-columns: 1fr; }
   .vss-stage { min-height: 200px; }
+}
+@media (max-width: 900px) {
+  .vss-fx-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
   .vss-root { padding: 14px 12px 32px; }
@@ -780,7 +1046,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SettingsPanel({ project, draft, setDraftField, health, limits, busy, running, exporting, onAnalyze }) {
+    function SettingsPanel({ project, draft, setDraftField, health, limits, busy, running, exporting, onAnalyze, onReset }) {
       const source = project.source || {};
       const duration = Number(source.duration) || 0;
       const start = Math.max(0, Number(draft.startSec) || 0);
@@ -906,11 +1172,17 @@ window.__ModuleLoader__.load({
             T('清除细小噪点'),
           ),
           h('p', { className: 'vss-hint' }, T('复杂实拍背景建议使用「主体识别」；纯色背景可用「纯色 / 绿幕」并微调颜色与容差。')),
-          h('button', {
-            type: 'button', className: 'vss-btn vss-btn--primary vss-btn--full', onClick: onAnalyze,
-            disabled,
-          }, (busy === 'analyze' || running) ? h('span', { className: 'vss-spinner' }) : h(Icon, { name: 'sparkles', size: 15 }),
-          T((busy === 'analyze' || running) ? '正在提取…' : (project.analysis ? '应用设置并重新提取' : '提取角色与关键帧'))),
+          h('div', { className: 'vss-settings-actions' },
+            h('button', {
+              type: 'button', className: 'vss-btn vss-btn--primary', onClick: onAnalyze,
+              disabled,
+            }, (busy === 'analyze' || running) ? h('span', { className: 'vss-spinner' }) : h(Icon, { name: 'sparkles', size: 15 }),
+            T((busy === 'analyze' || running) ? '正在提取…' : (project.analysis ? '应用设置并重新提取' : '提取角色与关键帧'))),
+            h('button', {
+              type: 'button', className: 'vss-btn vss-settings-reset', onClick: onReset,
+              disabled,
+            }, T('重置设置')),
+          ),
           h('p', { className: 'vss-hint' }, T('全部在本机处理，结果保存在本地项目目录。')),
         ),
       );
@@ -1221,6 +1493,2375 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function fxClamp(value, low, high) {
+      return Math.max(low, Math.min(high, value));
+    }
+    function fxRgb(hex) {
+      let value = String(hex || '').replace('#', '');
+      if (!/^[0-9a-fA-F]{6}$/.test(value)) value = 'ff7a2f';
+      return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)];
+    }
+    function fxRgba(hex, alpha) {
+      const [r, g, b] = fxRgb(hex);
+      return `rgba(${r}, ${g}, ${b}, ${fxClamp(Number(alpha) || 0, 0, 1).toFixed(3)})`;
+    }
+    function fxMix(hex, target, amount) {
+      const from = fxRgb(hex);
+      const to = fxRgb(target);
+      const t = fxClamp(Number(amount) || 0, 0, 1);
+      return `#${from.map((value, index) => Math.round(value + (to[index] - value) * t).toString(16).padStart(2, '0')).join('')}`;
+    }
+    function fxEnvelope(time, options) {
+      const local = Number(time) - Number(options.delay || 0);
+      const lifetime = Math.max(0.05, Number(options.lifetime) || 1);
+      if (!Number.isFinite(local) || local < 0 || local >= lifetime) return 0;
+      const fadeIn = Number(options.fadeIn) || 0;
+      const fadeOut = Number(options.fadeOut) || 0;
+      const a = fadeIn > 0.0001 ? fxClamp(local / fadeIn, 0, 1) : 1;
+      const b = fadeOut > 0.0001 ? fxClamp((lifetime - local) / fadeOut, 0, 1) : 1;
+      return Math.min(a, b);
+    }
+    function fxStageScale(intro, outro) {
+      const i = fxClamp(Number(intro) || 0, 0, 1);
+      const o = fxClamp(Number(outro) || 0, 0, 1);
+      const reveal = 1 - Math.pow(1 - i, 2.4);
+      const grow = 0.2 + 0.8 * reveal + 0.06 * Math.sin(Math.PI * i);
+      const disperse = o * o * (3 - 2 * o);
+      return grow * (1 + 0.12 * disperse);
+    }
+    function fxDissolveCutoff(outro) {
+      const o = fxClamp(Number(outro) || 0, 0, 1);
+      return o * o * (3 - 2 * o);
+    }
+    const FX_PREVIEW_LAYERS = new WeakMap();
+    function fxPreviewLayer(canvas, width, height) {
+      let layer = FX_PREVIEW_LAYERS.get(canvas);
+      if (!layer) {
+        layer = document.createElement('canvas');
+        FX_PREVIEW_LAYERS.set(canvas, layer);
+      }
+      if (layer.width !== width) layer.width = width;
+      if (layer.height !== height) layer.height = height;
+      return layer;
+    }
+    function fxSampleFrame(points, frame) {
+      if (!points || points.length === 0) return { x: 0.5, y: 0.5 };
+      const index = fxClamp(Number(frame) || 0, 0, points.length - 1);
+      const before = Math.floor(index);
+      const after = Math.min(points.length - 1, before + 1);
+      const t = index - before;
+      return {
+        x: points[before].x + (points[after].x - points[before].x) * t,
+        y: points[before].y + (points[after].y - points[before].y) * t,
+      };
+    }
+    function fxNormalizeAngle(angle) {
+      const turn = Math.PI * 2;
+      let value = Number(angle) % turn;
+      if (value < 0) value += turn;
+      return value;
+    }
+    function fxDirectionValue(value) {
+      if (value === null || value === undefined || value === '') return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? fxNormalizeAngle(number) : null;
+    }
+    function fxAnormalScale(pixelSize) {
+      const px = Math.max(1, Math.min(16, Number(pixelSize) || 4));
+      return 0.55 + (px - 1) * 0.12;
+    }
+    function fxBrushWidthPeak(width) {
+      return Math.max(3, Math.min(28, (Number(width) || 1) * 11));
+    }
+    function fxBrushGlow(intensity) {
+      return Math.max(0.4, Math.min(1.1, 0.55 + (Number(intensity) || 1) * 0.3));
+    }
+    function fxFrameToCanvas(frame) {
+      const canvas = document.createElement('canvas');
+      canvas.width = frame.width;
+      canvas.height = frame.height;
+      const ctx = canvas.getContext('2d');
+      const image = ctx.createImageData(frame.width, frame.height);
+      image.data.set(frame.rgba);
+      ctx.putImageData(image, 0, 0);
+      return canvas;
+    }
+    function fxAutoHeading(points, frame, width, height, px = 4) {
+      const sample = (value) => {
+        const p = fxSampleFrame(points, value);
+        return { x: p.x * width, y: p.y * height };
+      };
+      const p = sample(frame);
+      for (const span of [0.35, 0.7, 1.1, 1.8, 2.8, 4.5, 8]) {
+        const q = sample(frame - span);
+        const dx = q.x - p.x;
+        const dy = q.y - p.y;
+        if (Math.hypot(dx, dy) > px * 0.45) return Math.atan2(dy, dx);
+      }
+      for (const span of [0.35, 0.7, 1.1, 1.8, 2.8, 4.5, 8]) {
+        const q = sample(frame + span);
+        const dx = q.x - p.x;
+        const dy = q.y - p.y;
+        if (Math.hypot(dx, dy) > px * 0.45) return Math.atan2(dy, dx);
+      }
+      return 0;
+    }
+    function fxHash(value) {
+      const x = Math.sin(value * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    }
+    function fxDraftPoints(state, fps) {
+      if (!state) return [];
+      const count = state.end - state.start + 1;
+      return Array.from({ length: count }, (_, index) => ({
+        frame: state.start + index,
+        t: Math.round((index / Math.max(0.001, fps)) * 100000) / 100000,
+        x: 0.5,
+        y: 0.5,
+        confidence: 1,
+      }));
+    }
+    function fxDraftRangePoints(state, firstFrame, lastFrame, fps) {
+      if (!state) return [];
+      const points = [];
+      for (let local = firstFrame; local <= lastFrame; local += 1) {
+        points.push({
+          frame: state.start + local,
+          t: Math.round((local - firstFrame) / Math.max(0.001, fps) * 100000) / 100000,
+          x: 0.5,
+          y: 0.5,
+          confidence: 1,
+        });
+      }
+      return points;
+    }
+    function fxResizePoints(points, stateStart, firstFrame, lastFrame, fps) {
+      const existing = Array.isArray(points) ? points : [];
+      const byLocal = new Map(existing.map((point) => [point.frame - stateStart, point]));
+      const locals = [...byLocal.keys()].sort((a, b) => a - b);
+      const nearest = (local) => {
+        let best = locals[0];
+        for (const candidate of locals) {
+          if (Math.abs(candidate - local) < Math.abs(best - local)) best = candidate;
+        }
+        return best === undefined ? { x: 0.5, y: 0.5 } : byLocal.get(best);
+      };
+      const resized = [];
+      for (let local = firstFrame; local <= lastFrame; local += 1) {
+        const source = byLocal.get(local) || nearest(local);
+        resized.push({
+          frame: stateStart + local,
+          t: Math.round((local - firstFrame) / Math.max(0.001, fps) * 100000) / 100000,
+          x: source.x,
+          y: source.y,
+          confidence: 1,
+        });
+      }
+      return resized;
+    }
+    function fxSmoothStroke(raw, iterations = 2) {
+      const source = (Array.isArray(raw) ? raw : [])
+        .filter((point) => point && Number.isFinite(point.x) && Number.isFinite(point.y))
+        .map((point) => ({ x: fxClamp(point.x, 0, 1), y: fxClamp(point.y, 0, 1) }));
+      const cleaned = source.filter((point, index) => index === 0
+        || Math.hypot(point.x - source[index - 1].x, point.y - source[index - 1].y) > 0.00001);
+      if (cleaned.length <= 2) return cleaned;
+      let points = cleaned;
+      for (let pass = 0; pass < Math.max(0, iterations); pass += 1) {
+        const next = [points[0]];
+        for (let index = 0; index < points.length - 1; index += 1) {
+          const a = points[index];
+          const b = points[index + 1];
+          next.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+          next.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+        }
+        next.push(points[points.length - 1]);
+        points = next;
+      }
+      return points;
+    }
+    function fxResampleStroke(stroke, count, width = 1, height = 1) {
+      const totalSamples = Math.max(1, Math.round(Number(count) || 1));
+      const points = fxSmoothStroke(stroke);
+      if (points.length === 0) return Array.from({ length: totalSamples }, () => ({ x: 0.5, y: 0.5 }));
+      if (totalSamples === 1) return [{ ...points[0] }];
+      if (points.length === 1) return Array.from({ length: totalSamples }, () => ({ ...points[0] }));
+      const distances = [0];
+      for (let index = 1; index < points.length; index += 1) {
+        const dx = (points[index].x - points[index - 1].x) * Math.max(0.0001, Number(width) || 1);
+        const dy = (points[index].y - points[index - 1].y) * Math.max(0.0001, Number(height) || 1);
+        distances.push(distances[index - 1] + Math.hypot(dx, dy));
+      }
+      const total = distances[distances.length - 1];
+      if (!(total > 0)) return Array.from({ length: totalSamples }, () => ({ ...points[points.length - 1] }));
+      const samples = [];
+      let segment = 1;
+      for (let index = 0; index < totalSamples; index += 1) {
+        const target = total * index / (totalSamples - 1);
+        while (segment < points.length - 1 && distances[segment] < target) segment += 1;
+        const before = distances[segment - 1];
+        const after = distances[segment];
+        const ratio = after > before ? fxClamp((target - before) / (after - before), 0, 1) : 0;
+        samples.push({
+          x: points[segment - 1].x + (points[segment].x - points[segment - 1].x) * ratio,
+          y: points[segment - 1].y + (points[segment].y - points[segment - 1].y) * ratio,
+        });
+      }
+      return samples;
+    }
+    function fxPointsFromStroke(raw, state, firstFrame, lastFrame, fps, width = 1, height = 1) {
+      if (!state) return [];
+      const first = Math.round(Number(firstFrame) || 0);
+      const last = Math.max(first, Math.round(Number(lastFrame) || first));
+      const count = last - first + 1;
+      const samples = fxResampleStroke(raw, count, width, height);
+      const rate = Math.max(0.001, Number(fps) || 8);
+      return samples.map((point, index) => ({
+        frame: state.start + first + index,
+        t: Math.round((index / rate) * 100000) / 100000,
+        x: Math.round(fxClamp(point.x, 0, 1) * 100000) / 100000,
+        y: Math.round(fxClamp(point.y, 0, 1) * 100000) / 100000,
+        confidence: 1,
+      }));
+    }
+    // Layered pixel-art VFX inspired by pixelfx (Patch, MIT) and Jeff FX (Jeff Studio, MIT).
+    // Techniques: crescent / echo / glint, jagged forked lightning, churning flame tongues, star-burst impact, spiral wind and energy core.
+    function paintEffectPreview(outCtx, width, height, points, options) {
+      outCtx.imageSmoothingEnabled = false;
+      if (!points || points.length === 0) {
+        outCtx.clearRect(0, 0, width, height);
+        return;
+      }
+      const style = options.style || 'flame';
+      const engine = options.engine === 'anormal'
+        ? 'anormal'
+        : options.engine === 'trajectory'
+          ? 'trajectory'
+          : 'native';
+      const color = options.color || FX_STYLE_META.flame.color;
+      const meta = FX_STYLE_META[style] || FX_STYLE_META.flame;
+      const widthScale = Math.max(0.2, Number(options.width) || 1);
+      const intensity = Math.max(0.1, Number(options.intensity) || 1);
+      const px = Math.max(1, Math.round(Number(options.pixelSize) || 4));
+      const fps = Math.max(0.01, Number(options.fps) || 8);
+      const actionFrame = fxClamp((Number(options.actionTime) || 0) * fps, 0, points.length - 1);
+      const phase = Math.max(0, Number(options.phaseTime) || 0);
+      const phaseFrame = phase * fps;
+      const tick = Math.floor(phaseFrame * 2);
+      const micro = Math.floor(phaseFrame * 4);
+      const env = fxClamp(Number(options.envelope ?? 1), 0, 1);
+      const intro = fxClamp(Number(options.intro ?? 1), 0, 1);
+      const outro = fxClamp(Number(options.outro ?? 0), 0, 1);
+      const staged = intro < 0.999 || outro > 0.001;
+      const layer = staged ? fxPreviewLayer(outCtx.canvas, width, height) : null;
+      const ctx = staged ? layer.getContext('2d') : outCtx;
+      ctx.clearRect(0, 0, width, height);
+      ctx.imageSmoothingEnabled = false;
+      if (staged) outCtx.clearRect(0, 0, width, height);
+      const scale = fxClamp(Math.min(width, height) / 288, 0.72, 4) * 1.45;
+      const tailFrames = Math.max(2.2, (meta.tailSeconds || 0.24) * fps);
+      const baseTail = { flame: 1.55, slash: 1.7, lightning: 1.55, impact: 1, wind: 1.6, energy: 1.4 }[style] || 1.4;
+      const trailFrames = tailFrames * baseTail;
+      const palette = {
+        ink: fxMix(color, '#07040b', 0.9),
+        deep: fxMix(color, '#1d0825', 0.68),
+        base: color,
+        mid: fxMix(color, '#ffffff', 0.34),
+        light: fxMix(color, '#fff5dd', 0.75),
+        white: fxMix(color, '#ffffff', 0.97),
+        hot: fxMix(color, '#fff0a6', 0.72),
+        cool: fxMix(color, '#b6f4ff', 0.66),
+      };
+      const sample = (frame) => {
+        const p = fxSampleFrame(points, frame);
+        return { x: p.x * width, y: p.y * height };
+      };
+      const manualAngle = fxDirectionValue(options.direction);
+      const manualDirection = manualAngle !== null;
+      const head = sample(actionFrame);
+      let heading;
+      if (manualDirection) heading = manualAngle;
+      else if (engine === 'anormal') heading = fxNormalizeAngle((Number(options.presetBaseAngle) || 0) * Math.PI / 180);
+      else heading = fxAutoHeading(points, actionFrame, width, height, px);
+      const headTail = sample(Math.max(0, actionFrame - trailFrames));
+      const motion = Math.hypot(head.x - headTail.x, head.y - headTail.y);
+      const moving = motion > px * 0.8;
+      const fwdX = Math.cos(heading);
+      const fwdY = Math.sin(heading);
+      const sideX = -fwdY;
+      const sideY = fwdX;
+      const trailTangent = (frame, span = 0.35) => {
+        const a = sample(Math.max(0, frame - span));
+        const b = sample(Math.min(points.length - 1, frame + span));
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.001) return { x: fwdX, y: fwdY };
+        dx /= len;
+        dy /= len;
+        return { x: dx, y: dy };
+      };
+      const put = (x, y, units = 1, hex = color, alpha = 1) => {
+        const a = fxClamp(Number(alpha) || 0, 0, 1);
+        if (a <= 0.003) return;
+        const cells = Math.max(1, Math.round(Number(units) || 1));
+        const size = cells * px;
+        const bx = Math.round(x / px) * px;
+        const by = Math.round(y / px) * px;
+        ctx.fillStyle = a >= 0.999 ? hex : fxRgba(hex, a);
+        ctx.fillRect(Math.round(bx - size / 2), Math.round(by - size / 2), size, size);
+      };
+      const disc = (cx, cy, radius, hex, alpha, rough = 0, seed = 0, sx = 1, sy = 1, rot = 0) => {
+        const r = Math.max(0.42, radius);
+        if (r < 0.72) {
+          put(cx, cy, 1, hex, alpha);
+          return;
+        }
+        const cr = Math.cos(rot);
+        const sr = Math.sin(rot);
+        const limit = Math.ceil(r * Math.max(sx, sy)) + 1;
+        const wobblePhase = phase * 6.5;
+        for (let gy = -limit; gy <= limit; gy += 1) {
+          for (let gx = -limit; gx <= limit; gx += 1) {
+            const lx = gx * px;
+            const ly = gy * px;
+            const ux = (lx * cr + ly * sr) / sx;
+            const uy = (-lx * sr + ly * cr) / sy;
+            const distance = Math.hypot(ux, uy) / px;
+            if (distance > r * 1.45) continue;
+            let edge = r;
+            if (rough > 0) {
+              const angle = Math.atan2(uy, ux);
+              edge = r * (1 + rough * (Math.sin(angle * 3 + seed * 1.7 + wobblePhase) * 0.5
+                + Math.sin(angle * 7 - wobblePhase * 0.8 + seed * 2.3) * 0.32));
+            }
+            if (distance <= edge) put(cx + lx, cy + ly, 1, hex, alpha);
+          }
+        }
+      };
+      const ring = (cx, cy, rx, ry, thick, hex, alpha, rot = 0, dash = 0, dashShift = 0) => {
+        const cr = Math.cos(rot);
+        const sr = Math.sin(rot);
+        const arcSteps = Math.max(28, Math.ceil(Math.PI * (rx + ry) / 0.58));
+        for (let layer = 0; layer < Math.max(1, thick); layer += 0.55) {
+          for (let i = 0; i < arcSteps; i += 1) {
+            if (dash > 0) {
+              const gate = (i + dashShift) % dash;
+              if (gate >= dash * 0.52) continue;
+            }
+            const angle = (i / arcSteps) * Math.PI * 2;
+            const rrx = (rx + layer) * px;
+            const rry = (ry + layer) * px;
+            const lx = Math.cos(angle) * rrx;
+            const ly = Math.sin(angle) * rry;
+            put(cx + lx * cr - ly * sr, cy + lx * sr + ly * cr, 1, hex, alpha * (1 - layer * 0.14));
+          }
+        }
+      };
+      const stroke = (x0, y0, x1, y1, units, hex, alpha) => {
+        const length = Math.hypot(x1 - x0, y1 - y0);
+        if (length < 0.01) {
+          put(x0, y0, units, hex, alpha);
+          return;
+        }
+        const steps = Math.max(1, Math.ceil(length / Math.max(1, px * 0.55)));
+        for (let i = 0; i <= steps; i += 1) {
+          const u = i / steps;
+          put(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, units, hex, alpha);
+        }
+      };
+      const polyline = (pts, units, hex, alpha) => {
+        for (let i = 1; i < pts.length; i += 1) {
+          stroke(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], units, hex, alpha);
+        }
+      };
+      const jagged = (ax, ay, bx, by, depth, seed) => {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len = Math.hypot(dx, dy);
+        if (depth <= 0 || len < px * 1.7) return [[ax, ay], [bx, by]];
+        const offset = (fxHash(seed) - 0.5) * len * 0.42;
+        const mx = (ax + bx) / 2 - (dy / len) * offset;
+        const my = (ay + by) / 2 + (dx / len) * offset;
+        const a = jagged(ax, ay, mx, my, depth - 1, seed * 1.371 + 5.3);
+        const b = jagged(mx, my, bx, by, depth - 1, seed * 1.913 + 17.7);
+        a.push(...b.slice(1));
+        return a;
+      };
+      const bolt = (ax, ay, bx, by, depth, seed, weight, alpha, forks = 0) => {
+        const main = jagged(ax, ay, bx, by, depth, seed);
+        const thin = weight <= 0.72;
+        if (!thin) polyline(main, weight + 2.2, palette.deep, alpha * 0.42);
+        polyline(main, weight + (thin ? 0 : 0.8), thin ? palette.mid : palette.base, alpha * 0.92);
+        polyline(main, Math.max(1, weight * (thin ? 0.7 : 0.58)), thin ? palette.light : palette.light, alpha * 0.96);
+        if (!thin) polyline(main, Math.max(1, weight * 0.38), palette.white, alpha);
+        for (let fork = 0; fork < forks; fork += 1) {
+          const at = Math.min(main.length - 2, Math.max(2, Math.floor(main.length * (0.24 + fork * 0.24))));
+          const anchor = main[at];
+          const ahead = main[Math.min(main.length - 1, at + 1)];
+          const baseAngle = Math.atan2(ahead[1] - main[Math.max(0, at - 1)][1], ahead[0] - main[Math.max(0, at - 1)][0]);
+          const dir = (fork % 2 === 0 ? 1 : -1) * (0.58 + 0.26 * fxHash(seed + fork * 4.3));
+          const length = (weight * 3.4 + 3.2 + 1.3 * intensity) * (0.72 + fxHash(seed + fork * 7.1) * 0.55) * px;
+          const ex = anchor[0] + Math.cos(baseAngle + dir) * length;
+          const ey = anchor[1] + Math.sin(baseAngle + dir) * length;
+          const branch = jagged(anchor[0], anchor[1], ex, ey, Math.max(1, depth - 1), seed * 2.7 + fork * 13.1);
+          polyline(branch, Math.max(1, weight * 0.56) + 0.9, palette.mid, alpha * 0.62);
+          polyline(branch, Math.max(1, weight * 0.34), palette.white, alpha * 0.9);
+        }
+      };
+      const sparkle = (cx, cy, arm, alpha, warm = false) => {
+        const n = Math.max(1, Math.round(arm));
+        const glowColor = warm ? palette.hot : palette.light;
+        for (let i = 1; i <= n; i += 1) {
+          const u = i / n;
+          const hex = u < 0.32 ? palette.white : u < 0.7 ? glowColor : palette.mid;
+          const size = i <= Math.max(1, n * 0.22) ? 2 : 1;
+          const a = alpha * (1 - u * 0.72);
+          put(cx + i * px, cy, size, hex, a);
+          put(cx - i * px, cy, size, hex, a);
+          put(cx, cy + i * px, size, hex, a);
+          put(cx, cy - i * px, size, hex, a);
+          if (i <= n * 0.48) {
+            put(cx + i * px * 0.7, cy + i * px * 0.7, 1, glowColor, a * 0.8);
+            put(cx - i * px * 0.7, cy + i * px * 0.7, 1, glowColor, a * 0.8);
+            put(cx + i * px * 0.7, cy - i * px * 0.7, 1, glowColor, a * 0.8);
+            put(cx - i * px * 0.7, cy - i * px * 0.7, 1, glowColor, a * 0.8);
+          }
+        }
+        put(cx, cy, 2, palette.white, alpha);
+      };
+      const beam = (cx, cy, angle, len, widthCells, alpha) => {
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        const full = Math.max(1, len) * px;
+        const step = Math.max(1, px * 0.58);
+        for (let d = 0; d <= full; d += step) {
+          const u = d / full;
+          const half = widthCells * px * Math.pow(1 - u, 1.55);
+          const hex = u < 0.23 ? palette.white : u < 0.48 ? palette.light : u < 0.74 ? palette.mid : u < 0.93 ? palette.base : palette.deep;
+          const a = alpha * Math.pow(1 - u, 0.62);
+          if (half < px * 0.55) {
+            put(cx + c * d, cy + s * d, 1, hex, a);
+          } else {
+            for (let q = -half; q <= half; q += px * 0.68) {
+              put(cx + c * d - s * q, cy + s * d + c * q, 1, hex, a);
+            }
+          }
+        }
+      };
+      const diamond = (cx, cy, radius, fill, rim, alpha) => {
+        const n = Math.max(1, Math.round(radius));
+        for (let gy = -n - 1; gy <= n + 1; gy += 1) {
+          for (let gx = -n - 1; gx <= n + 1; gx += 1) {
+            const m = Math.abs(gx) + Math.abs(gy);
+            if (m <= n) put(cx + gx * px, cy + gy * px, 1, fill, alpha);
+            else if (m === n + 1) put(cx + gx * px, cy + gy * px, 1, rim, alpha);
+          }
+        }
+      };
+      const arcRibbon = (cx, cy, rx, ry, rot, start, span, thick, alpha, seed, bright = false) => {
+        const cr = Math.cos(rot);
+        const sr = Math.sin(rot);
+        const steps = Math.max(12, Math.ceil(Math.abs(span) * (rx + ry) * 0.8));
+        for (let i = 0; i <= steps; i += 1) {
+          const u = i / steps;
+          const angle = start + span * u;
+          const taper = Math.pow(Math.sin(Math.PI * u), 0.42);
+          const w = thick * taper * (0.82 + 0.18 * Math.sin(u * Math.PI * 4 + phase * 7.0 + seed * 1.9));
+          if (w < 0.25) continue;
+          for (let q = -w; q <= w; q += 0.78) {
+            const rel = (q + w) / (2 * w + 0.001);
+            const hex = bright
+              ? (rel < 0.28 ? palette.mid : rel < 0.68 ? palette.light : palette.white)
+              : (rel < 0.22 ? palette.deep : rel < 0.58 ? palette.base : rel < 0.86 ? palette.mid : palette.light);
+            const rrx = (rx + q) * px;
+            const rry = (ry + q) * px;
+            const lx = Math.cos(angle) * rrx;
+            const ly = Math.sin(angle) * rry;
+            put(cx + lx * cr - ly * sr, cy + lx * sr + ly * cr, 1, hex,
+              alpha * (0.35 + 0.65 * taper) * (bright ? 0.9 : 1));
+          }
+        }
+      };
+      const tongue = (rootX, rootY, angle, lengthCells, widthCells, alpha, seed, heat = 1) => {
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        const nx = -s;
+        const ny = c;
+        const layers = [
+          [1.12, 1.02, 0.3, palette.ink],
+          [0.98, 0.96, 0.55, palette.deep],
+          [0.80, 0.9, 0.95, palette.base],
+          [0.58, 0.82, 0.98, palette.mid],
+          [0.36, 0.67, 1, palette.light],
+          [0.17, 0.44, 1, palette.white],
+        ];
+        for (let layer = 0; layer < layers.length; layer += 1) {
+          const [wm, lm, la, hex] = layers[layer];
+          const len = Math.max(1, lengthCells * lm);
+          const halfWidth = widthCells * wm;
+          const drift = (fxHash(seed + 3.3) - 0.5) * halfWidth * 2.25;
+          for (let d = 0; d <= len; d += 0.55) {
+            const u = d / len;
+            const bend = drift * u * u + Math.sin(u * 5.2 + phase * 8.1 + seed) * halfWidth * 0.62 * u;
+            const half = halfWidth * Math.pow(1 - u, 0.78) * Math.min(1, (u + 0.09) / 0.22);
+            const tx = rootX + c * d * px + nx * bend * px;
+            const ty = rootY + s * d * px + ny * bend * px;
+            const a = alpha * la * (layer >= 3 ? heat : 1) * (0.94 - u * 0.38);
+            if (half < 0.42) {
+              put(tx, ty, 1, hex, a);
+            } else {
+              for (let q = -half; q <= half; q += 0.78) {
+                put(tx + nx * q * px, ty + ny * q * px, 1, hex, a);
+              }
+            }
+          }
+        }
+      };
+
+      if (options.showPath && points.length > 1) {
+        const dot = Math.max(1, Math.round(px * 0.5));
+        ctx.fillStyle = fxRgba(color, 0.34);
+        for (let f = 0; f <= points.length - 1; f += 0.5) {
+          const p = sample(f);
+          ctx.fillRect(Math.round(p.x / px) * px - dot / 2, Math.round(p.y / px) * px - dot / 2, dot, dot);
+        }
+      }
+      ctx.save();
+
+      if (engine === 'trajectory') {
+        const brushFrames = Array.isArray(options.brushFrames) ? options.brushFrames : [];
+        if (brushFrames.length > 0) {
+          const index = Math.max(0, Math.min(brushFrames.length - 1, Math.round(Number(options.brushFrameIndex) || 0)));
+          const side = Math.max(width, height);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.globalAlpha = fxClamp(env, 0, 1);
+          ctx.drawImage(brushFrames[index], (width - side) / 2, (height - side) / 2, side, side);
+          ctx.restore();
+        }
+      } else if (engine === 'anormal') {
+        const presetFrames = Array.isArray(options.presetFrames) ? options.presetFrames : [];
+        if (presetFrames.length > 0) {
+          const duration = Math.max(0.12, Number(options.presetDuration) || 1);
+          const loopUnit = ((phase / duration) % 1 + 1) % 1;
+          const frameIndex = Math.min(presetFrames.length - 1, Math.floor(loopUnit * presetFrames.length));
+          const anchor = Array.isArray(options.presetAnchor) ? options.presetAnchor : [64, 64];
+          const baseAngle = fxNormalizeAngle((Number(options.presetBaseAngle) || 0) * Math.PI / 180);
+          const rotation = manualDirection ? manualAngle - baseAngle : 0;
+          const presetScale = fxAnormalScale(px);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.translate(head.x, head.y);
+          ctx.rotate(rotation);
+          ctx.scale(presetScale, presetScale);
+          ctx.globalAlpha = fxClamp(env, 0, 1);
+          ctx.drawImage(presetFrames[frameIndex], -Number(anchor[0] || 0), -Number(anchor[1] || 0));
+          ctx.restore();
+        }
+      } else if (style === 'flame') {
+        const R = Math.max(3.2, 4.35 + widthScale * 1.65 + intensity * 0.55) * scale;
+        const hotLen = R * (2.25 + 0.42 * intensity + 0.22 * widthScale);
+        disc(head.x, head.y, R * 2.25, palette.deep, env * 0.12, 0.06, 2);
+        const puffCount = Math.round(10 + intensity * 4);
+        for (let k = puffCount - 1; k >= 0; k -= 1) {
+          const life = ((k * 0.137 + phase * 0.95 + 0.11) % 1 + 1) % 1;
+          const behind = Math.max(0, actionFrame - life * trailFrames * 1.55);
+          const p = sample(behind);
+          const t = trailTangent(behind, 0.45);
+          const lateral = (fxHash(k + 2.7) - 0.5) * R * (0.75 + life * 0.95);
+          const sway = Math.sin(k * 2.1 + phase * 4.2) * R * 0.22 * life;
+          const x = p.x - t.y * (lateral + sway) + fwdX * px * life * 0.8;
+          const y = p.y + t.x * (lateral + sway) - px * life * life * (4.5 + 3.2 * intensity);
+          if (life < 0.62) {
+            const rr = R * (0.38 + life * 0.68) * (0.8 + fxHash(k + 1.8) * 0.32);
+            if (life > 0.38) disc(x + px * 0.5, y - px * 0.4, rr + 1.0, palette.ink, env * (0.5 - life * 0.32), 0.16, k);
+            disc(x, y, rr + (life > 0.38 ? 0.45 : 0), life > 0.42 ? palette.deep : palette.base, env * (0.9 - life * 0.34), 0.17, k + 3);
+            disc(x - px * 0.15, y - px * 0.45, rr * 0.64, life < 0.2 ? palette.mid : palette.base, env * (0.8 - life * 0.32), 0.14, k + 6);
+            if (life < 0.35) disc(x - px * 0.45, y - px * 0.6, rr * 0.33, life < 0.16 ? palette.white : palette.light, env * 0.8, 0, k);
+          } else {
+            const age = (life - 0.62) / 0.38;
+            const rr = R * (0.72 + age * 0.95) * (0.72 + fxHash(k + 2.5) * 0.32);
+            disc(x, y, rr, palette.ink, env * 0.25 * (1 - age), 0.22, k);
+            disc(x + px * 0.45, y - px * 0.5, rr * 0.55, palette.deep, env * 0.2 * (1 - age), 0.22, k + 5);
+          }
+        }
+        if (moving) {
+          const trailLayers = [
+            [0.95, 0.98, palette.deep, 0.8],
+            [0.76, 0.9, palette.base, 0.9],
+            [0.52, 0.78, palette.mid, 0.94],
+            [0.29, 0.6, palette.light, 0.96],
+          ];
+          for (const [wm, lm, hex, la] of trailLayers) {
+            const frames = trailFrames * lm;
+            const steps = Math.max(8, Math.ceil(frames * 3.2));
+            for (let i = 0; i <= steps; i += 1) {
+              const u = i / steps;
+              const frame = Math.max(0, actionFrame - u * frames);
+              const p = sample(frame);
+              const tangent = trailTangent(frame, 0.25);
+              const nx = -tangent.y;
+              const ny = tangent.x;
+              const taper = Math.pow(1 - u, 0.7);
+              const half = R * wm * 0.64 * taper * (0.87 + 0.13 * Math.sin(u * 13 + phase * 7 + wm * 8));
+              const drift = Math.sin(u * 8.2 - phase * 8.4 + wm * 5) * R * 0.16 * u;
+              const cx = p.x + nx * drift;
+              const cy = p.y - px * u * R * 0.22 + ny * drift;
+              if (half < 0.42) {
+                put(cx, cy, 1, hex, env * la * (0.62 - u * 0.36));
+              } else {
+                for (let q = -half; q <= half; q += 0.8) {
+                  put(cx + nx * q * px, cy + ny * q * px, 1, hex, env * la * (0.76 - u * 0.42));
+                }
+              }
+            }
+          }
+        }
+        disc(head.x, head.y, R * 1.2, palette.ink, env * 0.88, 0.14, 1);
+        disc(head.x, head.y, R * 1.09, palette.deep, env, 0.15, 1);
+        disc(head.x, head.y, R * 0.94, palette.base, env, 0.16, 2);
+        disc(head.x - px * 0.25, head.y - px * 0.35, R * 0.69, palette.mid, env, 0.15, 3);
+        disc(head.x - px * 0.4, head.y - px * 0.55, R * 0.44, palette.light, env, 0.1, 4);
+        disc(head.x - px * 0.35, head.y - px * 0.65, R * 0.22, palette.white, env, 0, 0);
+        const tongueSeeds = [0.8, 1.7, 2.5, 3.9, 5.1, 6.2, 7.4];
+        const tongueMoves = [-1.25, -0.7, -0.24, 0.08, 0.42, 0.82, 1.16];
+        const tongueScale = [0.68, 0.9, 1.06, 1.24, 1.04, 0.88, 0.66];
+        const tongueWidths = [0.72, 0.86, 0.98, 1.02, 0.97, 0.84, 0.7];
+        const tongueHeat = [0.4, 0.64, 0.86, 1, 0.88, 0.62, 0.38];
+        const plumeAngle = manualDirection ? heading : -Math.PI / 2;
+        const plumeFwdX = Math.cos(plumeAngle);
+        const plumeFwdY = Math.sin(plumeAngle);
+        const plumeSideX = -plumeFwdY;
+        const plumeSideY = plumeFwdX;
+        for (let k = 0; k < 7; k += 1) {
+          const slot = (k - 3) / 3;
+          const sideOffset = slot * R * 0.9 * widthScale + Math.sin(k * 1.9 + phase * 3.6) * px * 1.2;
+          const radialOffset = R * (0.1 + 0.48 * Math.cos(slot * 1.38)) - Math.cos(k * 1.4 + phase * 3.1) * px * 0.6;
+          const ox = head.x + plumeSideX * sideOffset + plumeFwdX * radialOffset;
+          const oy = head.y + plumeSideY * sideOffset + plumeFwdY * radialOffset;
+          const lean = slot * 0.32 + tongueMoves[k] * 0.075 + Math.sin(phase * 4.7 + k * 1.3) * 0.12;
+          tongue(ox, oy, plumeAngle + lean, hotLen * tongueScale[k]
+            * (0.93 + 0.09 * Math.sin(phase * 6 + k * 2.1)),
+          R * 0.41 * (0.8 + widthScale * 0.24) * tongueWidths[k], env, tongueSeeds[k], tongueHeat[k]);
+        }
+        const emberCount = Math.round(18 + intensity * 9);
+        for (let k = 0; k < emberCount; k += 1) {
+          const life = ((k * 0.137 + phase * 1.1 + fxHash(k + 9) * 0.2) % 1 + 1) % 1;
+          if (life > 0.9) continue;
+          const origin = sample(Math.max(0, actionFrame - life * trailFrames * 1.45));
+          const angle = k * 2.399 + phase * 1.7;
+          const spread = R * (0.15 + life * (0.75 + 0.25 * intensity));
+          const x = origin.x + Math.cos(angle) * spread * 0.82 + Math.sin(k + phase * 5.1) * px * (0.6 + life * 1.6);
+          const y = origin.y + Math.sin(angle) * spread * 0.38 - px * life * (5.5 + 4.5 * intensity);
+          const hex = life < 0.2 ? palette.white : life < 0.42 ? palette.light : life < 0.68 ? palette.hot : palette.base;
+          const size = life < 0.28 ? 2 : 1;
+          const a = env * Math.pow(1 - life, 0.72);
+          put(x, y, size, hex, a);
+          put(x - px * 0.55, y + px * (size === 2 ? 1.35 : 0.8), 1, life < 0.45 ? palette.light : palette.base, a * 0.68);
+          if (k % 4 === 0 && life < 0.42) put(x + px * 0.8, y - px * 0.8, 1, palette.white, a * 0.8);
+        }
+        for (let k = 0; k < 7; k += 1) {
+          const life = ((k * 0.173 + phase * 1.35 + 0.3) % 1 + 1) % 1;
+          const origin = sample(Math.max(0, actionFrame - life * trailFrames * 0.8));
+          const angle = heading + Math.PI + (fxHash(k + 13) - 0.5) * 1.5;
+          const dist = px * (R * 0.5 + life * (R * 1.9 + intensity * 3.5));
+          const x = origin.x + Math.cos(angle) * dist;
+          const y = origin.y + Math.sin(angle) * dist - px * life * life * 1.2;
+          const a = env * (1 - life) * 0.88;
+          stroke(x + Math.cos(angle) * px * 1.8, y + Math.sin(angle) * px * 1.8, x, y, 1, palette.hot, a * 0.65);
+          put(x, y, 1, palette.white, a);
+        }
+      } else if (style === 'slash') {
+        const R = Math.max(3.2, 4.5 + widthScale * 1.75 + intensity * 0.5) * scale;
+        const maxW = R * 0.96;
+        let side = 1;
+        const pA = sample(actionFrame);
+        const pB = sample(Math.max(0, actionFrame - trailFrames * 0.35));
+        const pC = sample(Math.max(0, actionFrame - trailFrames * 0.78));
+        const cross = (pB.x - pA.x) * (pC.y - pB.y) - (pB.y - pA.y) * (pC.x - pB.x);
+        if (Math.abs(cross) > px * px * 0.65) side = cross > 0 ? -1 : 1;
+        else {
+          const nxTest = -fwdY * side;
+          const nyTest = fwdX * side;
+          if (nyTest > 0.04) side = -side;
+          else if (Math.abs(nyTest) <= 0.04 && nxTest > 0) side = -side;
+        }
+        const slashRibbon = (frames, halfWidth, offsetMul, lengthMul, alpha, echo) => {
+          const steps = Math.max(12, Math.ceil(frames * 4.2));
+          for (let i = steps; i >= 0; i -= 1) {
+            const u = i / steps;
+            const frame = Math.max(0, actionFrame - u * frames * lengthMul);
+            const p = sample(frame);
+            const tangent = trailTangent(frame, 0.22);
+            const nx = -tangent.y * side;
+            const ny = tangent.x * side;
+            const taper = Math.pow(1 - u, 0.74) * Math.min(1, 0.16 + u * 7.5);
+            const half = halfWidth * taper;
+            const drift = Math.sin(u * 7.4 - phase * 6.2 + (echo ? 1.7 : 0)) * maxW * 0.08 * u;
+            const cx = p.x - nx * offsetMul * maxW * taper + nx * drift;
+            const cy = p.y - ny * offsetMul * maxW * taper + ny * drift;
+            const dotRun = half < 0.52;
+            for (let q = -half; q <= half + 0.001; q += dotRun ? 1.65 : 0.82) {
+              const rel = fxClamp((q / Math.max(0.4, half) + 1) / 2, 0, 1);
+              let hex;
+              if (echo) hex = rel < 0.36 ? palette.mid : rel < 0.8 ? palette.light : palette.white;
+              else hex = rel < 0.15 ? palette.deep : rel < 0.47 ? palette.base : rel < 0.74 ? palette.mid : rel < 0.92 ? palette.light : palette.white;
+              if (!echo && rel < 0.04) hex = palette.ink;
+              put(cx + nx * q * px, cy + ny * q * px, 1, hex,
+                env * alpha * (0.92 - u * 0.5) * (echo ? 0.9 : 1));
+            }
+          }
+        };
+        if (moving) {
+          slashRibbon(trailFrames * 0.9, maxW * 0.58, 0.02, 1, 0.72, false);
+          const oldStart = Math.max(0, actionFrame - trailFrames * 1.85);
+          const oldEnd = Math.max(0, actionFrame - trailFrames * 0.8);
+          for (let f = oldStart; f < oldEnd; f += 0.62) {
+            const p = sample(f);
+            if (Math.hypot(p.x - head.x, p.y - head.y) > px * 1.2) {
+              put(p.x, p.y, 1, palette.mid, env * 0.22 * (1 - (f - oldStart) / Math.max(0.1, oldEnd - oldStart) * 0.6));
+            }
+          }
+        }
+        arcRibbon(head.x, head.y, R * 1.94, R * 1.18, heading, -1.3, 2.6, R * 0.53, env * 0.98, 4.2);
+        arcRibbon(head.x, head.y, R * 1.57, R * 0.94, heading, -1.02, 2.04, R * 0.17, env * 0.72, 6.3, true);
+        arcRibbon(head.x, head.y, R * 2.11, R * 1.33, heading, -1.12, 2.24, R * 0.15, env * 0.95, 5.8, true);
+        const glintX = head.x + fwdX * px * R * 0.14;
+        const glintY = head.y + fwdY * px * R * 0.14;
+        sparkle(glintX, glintY, R * (0.62 + intensity * 0.16), env, false);
+        put(glintX + fwdX * px * 2.3, glintY + fwdY * px * 2.3, 1, palette.white, env);
+        const sparkCount = Math.round(12 + intensity * 5);
+        for (let k = 0; k < sparkCount; k += 1) {
+          const life = ((k * 0.127 + phase * 0.96 + fxHash(k + 4) * 0.12) % 1 + 1) % 1;
+          if (life > 0.86) continue;
+          const origin = sample(Math.max(0, actionFrame - life * trailFrames * 0.66));
+          const tangent = trailTangent(Math.max(0, actionFrame - life * trailFrames * 0.66), 0.25);
+          const angle = Math.atan2(tangent.y, tangent.x) + (fxHash(k + 7.1) - 0.5) * 1.8;
+          const dist = px * (R * 0.35 + life * R * (1.2 + 0.95 * intensity) * (0.65 + fxHash(k + 2.1) * 0.7));
+          const x = origin.x + Math.cos(angle) * dist;
+          const y = origin.y + Math.sin(angle) * dist + px * life * life * 2.4;
+          const hex = life < 0.28 ? palette.white : life < 0.58 ? palette.light : palette.mid;
+          const a = env * Math.pow(1 - life, 0.8);
+          stroke(x - Math.cos(angle) * px * 2.2, y - Math.sin(angle) * px * 2.2, x, y, 1, hex, a * 0.75);
+          put(x, y, 1, palette.white, a);
+          if (k % 3 === 0 && life < 0.45) sparkle(x, y, Math.max(1, R * 0.24), a * 0.8, false);
+        }
+      } else if (style === 'lightning') {
+        const R = Math.max(3.4, 4.1 + widthScale * 1.05 + intensity * 0.42) * scale;
+        const weight = (1.55 + widthScale * 0.5) * (0.82 + 0.28 * scale);
+        disc(head.x, head.y, R * 2.05, palette.deep, env * 0.14, 0.08, 3);
+        const seedBase = actionFrame * 7.13 + tick * 4.17 + 11.7;
+        if (moving) {
+          const anchors = [];
+          for (let i = 0; i <= 3; i += 1) anchors.push(sample(Math.max(0, actionFrame - trailFrames * i / 3)));
+          let trunk = [];
+          for (let i = 0; i < anchors.length - 1; i += 1) {
+            const segment = jagged(anchors[i].x, anchors[i].y, anchors[i + 1].x, anchors[i + 1].y, 2, seedBase + i * 9.3);
+            if (i > 0) segment.shift();
+            trunk.push(...segment);
+          }
+          polyline(trunk, weight + 2.3, palette.deep, env * 0.34);
+          for (let i = 1; i < trunk.length; i += 1) {
+            const fall = 1 - (i / trunk.length) * 0.42;
+            stroke(trunk[i - 1][0], trunk[i - 1][1], trunk[i][0], trunk[i][1], weight + 0.8, palette.base, env * 0.9 * fall);
+            stroke(trunk[i - 1][0], trunk[i - 1][1], trunk[i][0], trunk[i][1], Math.max(1, weight * 0.55), palette.light, env * 0.95);
+            stroke(trunk[i - 1][0], trunk[i - 1][1], trunk[i][0], trunk[i][1], Math.max(1, weight * 0.34), palette.white, env * fall);
+          }
+          for (let k = 0; k < 3; k += 1) {
+            const at = Math.min(trunk.length - 2, Math.floor(trunk.length * (0.24 + k * 0.22)));
+            const a = trunk[at];
+            const b = trunk[Math.min(trunk.length - 1, at + 1)];
+            const tangent = Math.atan2(b[1] - a[1], b[0] - a[0]);
+            const dir = (k % 2 === 0 ? 1 : -1) * (0.55 + 0.34 * fxHash(seedBase + k * 5.1));
+            const length = px * (weight * 3.0 + 3.4 + 2.0 * intensity) * (0.72 + 0.35 * fxHash(seedBase + k * 8.3)) * scale;
+            const ex = a[0] + Math.cos(tangent + dir) * length;
+            const ey = a[1] + Math.sin(tangent + dir) * length;
+            const branch = jagged(a[0], a[1], ex, ey, 2, seedBase * 2.2 + k * 9.1);
+            polyline(branch, weight + 1.3, palette.deep, env * 0.28);
+            polyline(branch, Math.max(1, weight * 0.64) + 0.45, palette.base, env * 0.82);
+            polyline(branch, Math.max(1, weight * 0.36), palette.white, env * 0.94);
+            if (k < 2) {
+              const mid = branch[Math.floor(branch.length * 0.55)];
+              const side2 = k % 2 === 0 ? -1 : 1;
+              const len2 = length * (0.38 + 0.18 * fxHash(seedBase + k * 12.7));
+              const twig = jagged(mid[0], mid[1], mid[0] + Math.cos(tangent + dir + side2 * 0.85) * len2,
+                mid[1] + Math.sin(tangent + dir + side2 * 0.85) * len2, 1, seedBase * 3.1 + k * 3.7);
+              polyline(twig, Math.max(1, weight * 0.3), palette.light, env * 0.8);
+            }
+          }
+        }
+        const branchCount = Math.round(5 + intensity * 2.2);
+        for (let k = 0; k < branchCount; k += 1) {
+          const angle = manualDirection
+            ? heading + (branchCount > 1 ? (k / (branchCount - 1) - 0.5) * 2.5 : 0) + 0.22 * Math.sin(phase * 2.7 + k)
+            : (k / branchCount) * Math.PI * 2 + 0.35 * Math.sin(phase * 2.7 + k) + heading * 0.15;
+          const len = px * R * (1.25 + 0.55 * fxHash(seedBase + k * 3.7) + 0.25 * intensity);
+          const ex = head.x + Math.cos(angle) * len;
+          const ey = head.y + Math.sin(angle) * len;
+          const arc = jagged(head.x, head.y, ex, ey, 3, seedBase * 4.3 + k * 6.7);
+          polyline(arc, weight * (k % 2 === 0 ? 1.0 : 0.66), palette.deep, env * 0.28);
+          polyline(arc, Math.max(1, weight * (k % 2 === 0 ? 0.58 : 0.38)), k % 3 === 0 ? palette.base : palette.light, env * 0.94);
+          if (k % 2 === 0) polyline(arc, Math.max(1, weight * 0.28), palette.white, env);
+        }
+        disc(head.x, head.y, R * 1.4, palette.deep, env * 0.9, 0.08, 2);
+        disc(head.x, head.y, R * 1.05, palette.base, env, 0.07, 3);
+        disc(head.x, head.y, R * 0.76, palette.mid, env, 0.06, 4);
+        disc(head.x, head.y, R * 0.48, palette.light, env, 0, 1);
+        disc(head.x, head.y, R * 0.24, palette.white, env, 0, 0);
+        sparkle(head.x, head.y, R * (0.95 + 0.22 * intensity), env, false);
+        const sparkCount = Math.round(13 + intensity * 5);
+        for (let k = 0; k < sparkCount; k += 1) {
+          const life = ((k * 0.137 + phase * 1.48 + fxHash(k + 3.1) * 0.15) % 1 + 1) % 1;
+          if (life > 0.82) continue;
+          const angle = fxHash(k + 21.7) * Math.PI * 2 + 0.5 * Math.sin(phase * 3.1 + k);
+          const origin = moving ? sample(Math.max(0, actionFrame - life * trailFrames * 0.45)) : head;
+          const dist = px * R * (0.7 + life * (1.5 + 0.6 * intensity) * (0.55 + fxHash(k + 4.9) * 0.6));
+          const x = origin.x + Math.cos(angle) * dist;
+          const y = origin.y + Math.sin(angle) * dist + px * life * life * 1.2;
+          const a = env * Math.pow(1 - life, 0.72);
+          const hex = life < 0.25 ? palette.white : life < 0.55 ? palette.light : palette.cool;
+          stroke(x - Math.cos(angle) * px * (1.4 + life * 1.8), y - Math.sin(angle) * px * (1.4 + life * 1.8), x, y, 1, hex, a * 0.82);
+          put(x, y, 1, palette.white, a);
+          if (k % 4 === 0) sparkle(x, y, Math.max(1, R * 0.34), a * 0.85, false);
+        }
+      } else if (style === 'impact') {
+        const R = Math.max(3.4, 3.9 + widthScale * 1.15 + intensity * 0.45) * scale;
+        const cycle = ((phase * 2.35 + 0.18) % 1 + 1) % 1;
+        const beat = .84 + .16 * Math.sin(phase * Math.PI * 2 * 2.2 + 0.4);
+        disc(head.x, head.y, R * 2.65, palette.deep, env * 0.11, 0.02, 1);
+        disc(head.x, head.y, R * 1.72, palette.base, env * 0.14, 0.02, 2);
+        for (let ringIndex = 0; ringIndex < 2; ringIndex += 1) {
+          const age = ((cycle + ringIndex * 0.5) % 1 + 1) % 1;
+          const rr = R * (1.15 + age * (2.3 + 0.25 * intensity));
+          ring(head.x, head.y, rr, rr * 0.74, 1.05 + (1 - age) * 0.7,
+            age < 0.24 ? palette.light : age < 0.55 ? palette.base : palette.mid,
+            env * Math.pow(1 - age, 1.28) * 0.88, heading, 0, 0);
+        }
+        for (let pass = 0; pass < 2; pass += 1) {
+          const fade = pass === 0 ? 0.55 : 1;
+          const add = pass === 0 ? 0.95 : 0;
+          beam(head.x, head.y, heading, R * (2.3 + 0.55 * intensity) * beat, 1.55 + widthScale * 0.32 + add, env * fade * (pass === 0 ? 0.8 : 1));
+          beam(head.x, head.y, heading + Math.PI, R * (0.78 + 0.16 * intensity), 1.25 + widthScale * 0.2 + add, env * fade * 0.9);
+          beam(head.x, head.y, heading + Math.PI / 2, R * (1.18 + 0.32 * intensity), 1.28 + widthScale * 0.22 + add, env * fade);
+          beam(head.x, head.y, heading - Math.PI / 2, R * (0.82 + 0.28 * intensity), 1.16 + widthScale * 0.2 + add, env * fade * 0.93);
+          beam(head.x, head.y, heading - Math.PI / 4, R * (0.58 + 0.18 * intensity), 0.74 + widthScale * 0.08 + add * 0.5, env * fade * 0.8);
+          beam(head.x, head.y, heading + 3 * Math.PI / 4, R * (0.48 + 0.16 * intensity), 0.7 + widthScale * 0.08 + add * 0.5, env * fade * 0.76);
+          if (pass === 0) {
+            diamond(head.x, head.y, R * 1.1, palette.deep, palette.ink, env * 0.86);
+          } else {
+            diamond(head.x, head.y, R * 0.78, palette.light, palette.base, env);
+            diamond(head.x, head.y, R * 0.62, palette.white, palette.light, env);
+            beam(head.x, head.y, heading, R * (2.05 + 0.55 * intensity) * beat, 0.7 + widthScale * 0.15, env);
+            beam(head.x, head.y, heading + Math.PI / 2, R * (1.0 + 0.3 * intensity), 0.54 + widthScale * 0.12, env);
+            beam(head.x, head.y, heading - Math.PI / 2, R * (0.72 + 0.26 * intensity), 0.48 + widthScale * 0.1, env);
+          }
+        }
+        sparkle(head.x, head.y, R * (0.48 + 0.12 * intensity), env, true);
+        const chipCount = Math.round(13 + intensity * 5);
+        for (let k = 0; k < chipCount; k += 1) {
+          const life = ((k * 0.137 + phase * 1.33 + fxHash(k + 2.3) * 0.12) % 1 + 1) % 1;
+          if (life > 0.88) continue;
+          const angle = k * 2.399 + 0.41 + 0.16 * Math.sin(phase * 4.2 + k);
+          const dist = px * R * (0.55 + life * (1.65 + 0.56 * intensity) * (0.7 + fxHash(k + 5.7) * 0.55));
+          const x = head.x + Math.cos(angle) * dist + fwdX * px * life * 1.1;
+          const y = head.y + Math.sin(angle) * dist * 0.8 + px * life * life * (3.4 + 1.4 * intensity);
+          const darkChip = k % 5 === 0;
+          const hex = darkChip ? (life < 0.4 ? palette.deep : palette.ink)
+            : (life < 0.22 ? palette.white : life < 0.48 ? palette.hot : life < 0.74 ? palette.light : palette.base);
+          const a = env * Math.pow(1 - life, 0.7) * (darkChip ? 0.9 : 1);
+          const size = life < 0.28 ? 2 : 1;
+          put(x, y, size, hex, a);
+          if (k % 3 === 0) {
+            put(x + px * 0.7, y - px * 0.7, 1, palette.mid, a * 0.72);
+          }
+        }
+        const sparkCount = Math.round(10 + intensity * 4);
+        for (let k = 0; k < sparkCount; k += 1) {
+          const life = ((k * 0.173 + phase * 1.75 + fxHash(k + 8.3) * 0.22) % 1 + 1) % 1;
+          if (life > 0.7) continue;
+          const angle = heading + (fxHash(k + 14.1) - 0.5) * 1.65;
+          const dist = px * R * (0.5 + life * (1.8 + 0.85 * intensity) * (0.7 + fxHash(k + 1.1) * 0.5));
+          const x = head.x + Math.cos(angle) * dist;
+          const y = head.y + Math.sin(angle) * dist + px * life * life * 1.5;
+          const a = env * Math.pow(1 - life, 0.62);
+          const hex = life < 0.3 ? palette.white : life < 0.62 ? palette.hot : palette.light;
+          stroke(x - Math.cos(angle) * px * 2.3, y - Math.sin(angle) * px * 2.3, x, y, 1, hex, a * 0.8);
+          put(x, y, 1, palette.white, a);
+        }
+      } else if (style === 'wind') {
+        const R = Math.max(3.4, 4.45 + widthScale * 1.55 + intensity * 0.5) * scale;
+        const rx = R * (1.55 + 0.16 * widthScale);
+        const ry = R * (0.83 + 0.08 * widthScale);
+        const swirl = phase * 2.8;
+        disc(head.x, head.y, R * 1.95, palette.deep, env * 0.14, 0.04, 2, 1.26, 0.74, heading);
+        disc(head.x, head.y, R * 1.36, palette.base, env * 0.08, 0.05, 3, 1.22, 0.76, heading);
+        if (moving) {
+          for (let strand = 0; strand < 4; strand += 1) {
+            const steps = Math.max(14, Math.ceil(trailFrames * 3.2));
+            for (let i = 0; i <= steps; i += 1) {
+              const u = i / steps;
+              if (strand === 3 && i % 3 === 0) continue;
+              const frame = Math.max(0, actionFrame - u * trailFrames * (0.92 - strand * 0.1));
+              const p = sample(frame);
+              const tangent = trailTangent(frame, 0.25);
+              const nx = -tangent.y;
+              const ny = tangent.x;
+              const wave = Math.sin(u * Math.PI * 3.1 - phase * 7.2 + strand * 2.1) * R * (0.32 + u * 0.48);
+              const offset = R * 0.19 * (strand - 1.5) * (1 - u * 0.3) + wave;
+              const x = p.x + nx * offset;
+              const y = p.y + ny * offset;
+              const hex = strand === 0 ? palette.white : strand === 1 ? palette.light : strand === 2 ? palette.base : palette.mid;
+              const a = env * (0.7 - u * 0.4) * (strand === 4 ? 0.5 : 1);
+              put(x, y, strand < 2 ? 2 : 1, hex, a);
+              if (i % 5 === 0) put(x - tangent.x * px * 1.8, y - tangent.y * px * 1.8, 1, palette.base, a * 0.55);
+            }
+          }
+        }
+        const arms = 6;
+        for (let arm = arms - 1; arm >= 0; arm -= 1) {
+          const dir = arm % 2 === 0 ? 1 : -1;
+          const start = heading + arm * (Math.PI * 2 / arms) + swirl * (0.72 + arm * 0.045) + 0.16 * Math.sin(phase * 2 + arm);
+          const span = dir * (1.15 + 0.3 * (arm % 3));
+          const rxArm = rx * (0.7 + 0.105 * (arm % 4));
+          const ryArm = ry * (0.7 + 0.105 * (arm % 4));
+          const thick = 1.55 + widthScale * 0.72 + (arm % 2) * 0.34;
+          arcRibbon(head.x, head.y, rxArm, ryArm, heading, start, span, thick, env * (0.52 + arm * 0.05), arm + 1.7);
+        }
+        arcRibbon(head.x, head.y, rx * 1.06, ry * 1.06, heading, heading + 0.6 - swirl * 0.55, 1.68, 0.58 + widthScale * 0.15,
+          env * 0.95, 7.3, true);
+        arcRibbon(head.x, head.y, rx * 0.94, ry * 0.94, heading, heading + 2.8 + swirl * 0.42, 1.36, 0.42 + widthScale * 0.11,
+          env * 0.84, 9.1, true);
+        arcRibbon(head.x, head.y, rx * 1.16, ry * 1.16, heading, heading - 1.85 - swirl * 0.37, 1.02, 0.3 + widthScale * 0.07,
+          env * 0.76, 11.4, true);
+        disc(head.x, head.y, R * 0.56, palette.deep, env * 0.78, 0.04, 1);
+        disc(head.x, head.y, R * 0.44, palette.base, env * 0.9, 0.03, 2);
+        disc(head.x, head.y, R * 0.29, palette.mid, env * 0.94, 0.02, 3);
+        disc(head.x, head.y, R * 0.16, palette.light, env, 0, 0);
+        sparkle(head.x, head.y, Math.max(2, R * 0.42), env * 0.86, false);
+        const fleckCount = Math.round(15 + intensity * 4);
+        for (let k = 0; k < fleckCount; k += 1) {
+          const ratio = 0.3 + 0.7 * ((k * 0.618033 + 0.17) % 1);
+          const angle = heading + swirl * (1.1 + (k % 3) * 0.13) + k * 2.399;
+          const rr = rx * ratio * (0.9 + 0.09 * Math.sin(phase * 3 + k));
+          const rry = ry * ratio * (0.9 + 0.09 * Math.sin(phase * 3 + k));
+          const lx = Math.cos(angle) * rr;
+          const ly = Math.sin(angle) * rry;
+          const cr = Math.cos(heading);
+          const sr = Math.sin(heading);
+          const x = head.x + lx * cr - ly * sr;
+          const y = head.y + lx * sr + ly * cr;
+          const angle2 = angle - 0.15;
+          const lx2 = Math.cos(angle2) * rr;
+          const ly2 = Math.sin(angle2) * rry;
+          const x2 = head.x + lx2 * cr - ly2 * sr;
+          const y2 = head.y + lx2 * sr + ly2 * cr;
+          const a = env * (0.5 + 0.4 * fxHash(k + 3.3));
+          stroke(x2, y2, x, y, 1, k % 4 === 0 ? palette.light : palette.mid, a * 0.65);
+          put(x, y, k % 6 === 0 ? 2 : 1, k % 3 === 0 ? palette.white : palette.light, a);
+          if (k % 5 === 0) put(x + px * 0.8, y - px * 0.8, 1, palette.white, a * 0.82);
+        }
+      } else if (style === 'energy') {
+        const R = Math.max(3.3, 4.15 + widthScale * 1.18 + intensity * 0.42) * scale;
+        const pulse = 0.9 + 0.1 * Math.sin(phase * Math.PI * 2 * 1.35 + 0.4);
+        disc(head.x, head.y, R * 2.25, palette.deep, env * 0.12, 0.02, 1);
+        disc(head.x, head.y, R * 1.62, palette.base, env * 0.12, 0.04, 2);
+        if (moving) {
+          const wakeSteps = 7;
+          for (let i = wakeSteps; i >= 1; i -= 1) {
+            const u = i / wakeSteps;
+            const p = sample(Math.max(0, actionFrame - u * trailFrames * 0.86));
+            const rr = R * (0.82 - u * 0.48);
+            disc(p.x, p.y, rr * 1.2, palette.deep, env * (0.32 - u * 0.2), 0.05, i, 1.15, 0.82, heading);
+            disc(p.x, p.y, rr * 0.8, u < 0.45 ? palette.base : palette.mid, env * (0.5 - u * 0.32), 0.05, i + 2);
+            if (i % 2 === 0) put(p.x + Math.sin(i * 2.4 + phase * 4) * px * 2.0, p.y - px * u * 1.2, 1, palette.light, env * (0.55 - u * 0.36));
+          }
+        }
+        const orbitA = heading + phase * 0.95;
+        const orbitB = heading - 0.92 + phase * 0.74;
+        ring(head.x, head.y, R * 1.58, R * 0.57, 1.0 + widthScale * 0.12, palette.light, env * 0.9, orbitA, 0, 0);
+        ring(head.x, head.y, R * 1.3, R * 0.46, 1.0, palette.mid, env * 0.76, orbitB, 7, tick * 2);
+        for (let k = 0; k < 8; k += 1) {
+          const a = orbitA + k * Math.PI / 4 + phase * 0.5;
+          const rrX = R * 1.58;
+          const rrY = R * 0.57;
+          const cr = Math.cos(orbitA);
+          const sr = Math.sin(orbitA);
+          const lx = Math.cos(a) * rrX;
+          const ly = Math.sin(a) * rrY;
+          put(head.x + lx * cr - ly * sr, head.y + lx * sr + ly * cr, k % 4 === 0 ? 2 : 1, k % 4 === 0 ? palette.white : palette.light, env * 0.78);
+        }
+        sparkle(head.x, head.y, R * (1.3 + 0.22 * intensity), env * 0.94, false);
+        beam(head.x, head.y, heading, R * 1.9 * pulse, 0.54 + widthScale * 0.1, env * 0.9);
+        beam(head.x, head.y, heading + Math.PI, R * 0.9 * pulse, 0.42 + widthScale * 0.08, env * 0.8);
+        diamond(head.x, head.y, R * 1.06, palette.deep, palette.ink, env * 0.9);
+        disc(head.x, head.y, R * 0.94, palette.base, env, 0.055, 2);
+        disc(head.x - px * 0.15, head.y - px * 0.2, R * 0.73, palette.mid, env, 0.035, 3);
+        disc(head.x - px * 0.25, head.y - px * 0.3, R * 0.48, palette.light, env, 0, 1);
+        disc(head.x - px * 0.25, head.y - px * 0.3, R * 0.24, palette.white, env, 0, 0);
+        const orbCount = 3;
+        for (let k = 0; k < orbCount; k += 1) {
+          const rot = k === 0 ? orbitA : orbitB + 0.32;
+          const rxO = R * (1.58 - k * 0.13);
+          const ryO = R * (0.57 - k * 0.035);
+          const angle = phase * (1.65 + k * 0.34) + k * 2.094 + heading + 0.2;
+          const cr = Math.cos(rot);
+          const sr = Math.sin(rot);
+          const trace = (a) => {
+            const lx = Math.cos(a) * rxO;
+            const ly = Math.sin(a) * ryO;
+            return [head.x + lx * cr - ly * sr, head.y + lx * sr + ly * cr];
+          };
+          const [x, y] = trace(angle);
+          const [x2, y2] = trace(angle - 0.28);
+          const [x3, y3] = trace(angle - 0.54);
+          stroke(x3, y3, x2, y2, 1, palette.mid, env * 0.4);
+          stroke(x2, y2, x, y, 1, palette.light, env * 0.72);
+          put(x, y, k === 0 ? 2 : 1, palette.white, env);
+          put(x + px * 0.8, y - px * 0.8, 1, palette.light, env * 0.78);
+        }
+        for (let k = 0; k < 4; k += 1) {
+          const angle = phase * 0.72 + k * Math.PI / 2 + heading;
+          const rr = R * (1.86 + 0.12 * Math.sin(phase * 2 + k));
+          const x = head.x + Math.cos(angle) * rr;
+          const y = head.y + Math.sin(angle) * rr * 0.72;
+          const lx = Math.cos(angle) * rr;
+          const ly = Math.sin(angle) * rr * 0.72;
+          const cr = Math.cos(heading);
+          const sr = Math.sin(heading);
+          const wx = head.x + lx * cr - ly * sr;
+          const wy = head.y + lx * sr + ly * cr;
+          diamond(wx, wy, k % 2 === 0 ? 1.32 : 0.84, k % 2 === 0 ? palette.light : palette.mid, palette.deep, env * (0.78 + 0.12 * Math.sin(phase * 3 + k)));
+          put(wx, wy, 1, palette.white, env * 0.92);
+        }
+        const motes = Math.round(7 + intensity * 2.4);
+        for (let k = 0; k < motes; k += 1) {
+          const life = ((k * 0.173 + phase * 1.17 + fxHash(k + 2.8) * 0.15) % 1 + 1) % 1;
+          if (life > 0.82) continue;
+          const angle = k * 2.399 + phase * 1.4;
+          const dist = px * R * (0.45 + life * (1.95 + 0.4 * intensity));
+          const x = head.x + Math.cos(angle) * dist;
+          const y = head.y + Math.sin(angle) * dist * 0.83 - px * life * 0.8;
+          const a = env * Math.pow(1 - life, 0.72);
+          put(x, y, k % 5 === 0 ? 2 : 1, life < 0.24 ? palette.white : life < 0.52 ? palette.light : palette.mid, a);
+          put(x - Math.cos(angle) * px * 1.5, y - Math.sin(angle) * px * 1.5, 1, palette.mid, a * 0.64);
+        }
+      }
+
+      ctx.restore();
+      if (staged) {
+        outCtx.save();
+        outCtx.imageSmoothingEnabled = false;
+        outCtx.globalCompositeOperation = 'source-over';
+        const stageScale = fxStageScale(intro, outro);
+        const stageAnchor = engine === 'trajectory' ? { x: width * 0.5, y: height * 0.5 } : head;
+        outCtx.translate(stageAnchor.x, stageAnchor.y);
+        outCtx.scale(stageScale, stageScale);
+        outCtx.translate(-stageAnchor.x, -stageAnchor.y);
+        outCtx.drawImage(ctx.canvas, 0, 0, width, height);
+        outCtx.restore();
+        const cutoff = fxDissolveCutoff(outro);
+        if (cutoff > 0.001) {
+          const styleSeed = (style.charCodeAt(0) || 0) * 1.37 + (style.charCodeAt(1) || 0) * 0.73;
+          outCtx.save();
+          outCtx.globalCompositeOperation = 'destination-out';
+          outCtx.fillStyle = '#000';
+          for (let gy = 0; gy < height; gy += px) {
+            for (let gx = 0; gx < width; gx += px) {
+              const noise = fxHash(gx * 0.093 + gy * 0.147 + styleSeed) * 0.72
+                + fxHash(gx * 0.271 + gy * 0.337 + styleSeed * 1.9) * 0.28;
+              if (noise <= cutoff) {
+                outCtx.fillRect(gx, gy, Math.min(px, width - gx), Math.min(px, height - gy));
+              }
+            }
+          }
+          outCtx.restore();
+        }
+      }
+    }
+    function FxNumberInput({ label, value, min, max, step = 0.05, disabled, onChange, onCommit }) {
+      const [text, setText] = useState(String(value));
+      const latestRef = useRef(null);
+      const dirtyRef = useRef(false);
+      useEffect(() => { setText(String(value)); }, [value]);
+      const commitEdited = () => {
+        if (!onCommit || !dirtyRef.current) return;
+        dirtyRef.current = false;
+        if (latestRef.current !== null) onCommit(latestRef.current);
+      };
+      return h('label', { className: 'vss-field' },
+        h('span', { className: 'vss-field-label' }, label),
+        h('input', {
+          type: 'text', inputMode: 'decimal', className: 'vss-input', value: text, disabled,
+          onChange: (event) => {
+            const raw = event.target.value;
+            setText(raw);
+            dirtyRef.current = true;
+            if (raw.trim() === '') {
+              latestRef.current = null;
+              return;
+            }
+            const number = Number(raw);
+            if (Number.isFinite(number)) {
+              const next = fxClamp(number, min, max);
+              latestRef.current = next;
+              onChange(next);
+            } else latestRef.current = null;
+          },
+          onBlur: () => {
+            commitEdited();
+            setText(String(value));
+          },
+          onKeyDown: (event) => { if (event.key === 'Enter') event.currentTarget.blur(); },
+        }),
+      );
+    }
+
+    function EffectsPanel({ project, analysis, selectedState, busy, running, exporting, onProjectChange }) {
+      const [element, setElement] = useState('拳头');
+      const [style, setStyle] = useState('flame');
+      const [color, setColor] = useState(FX_STYLE_META.flame.color);
+      const [width, setWidth] = useState(1);
+      const [intensity, setIntensity] = useState(1);
+      const [pixelSize, setPixelSize] = useState(4);
+      const [lifetime, setLifetime] = useState(1);
+      const [delay, setDelay] = useState(0);
+      const [fadeIn, setFadeIn] = useState(0.15);
+      const [fadeOut, setFadeOut] = useState(0.25);
+      const [loop, setLoop] = useState(false);
+      const [direction, setDirection] = useState(null);
+      const [engine, setEngine] = useState('native');
+      const [presetId, setPresetId] = useState(null);
+      const [brushId, setBrushId] = useState('crescent_blade');
+      const [anormalRuntime, setAnormalRuntime] = useState(null);
+      const [anormalCatalog, setAnormalCatalog] = useState([]);
+      const [anormalBrushes, setAnormalBrushes] = useState(ANORMAL_BRUSH_FALLBACK);
+      const [anormalLoadError, setAnormalLoadError] = useState(null);
+      const [presetFrames, setPresetFrames] = useState(null);
+      const [presetLoading, setPresetLoading] = useState(false);
+      const [presetError, setPresetError] = useState(null);
+      const [brushFrames, setBrushFrames] = useState(null);
+      const [brushLoading, setBrushLoading] = useState(false);
+      const [brushError, setBrushError] = useState(null);
+      const [drawingMode, setDrawingMode] = useState(false);
+      const [strokeDraft, setStrokeDraft] = useState(null);
+      const [strokeUndo, setStrokeUndo] = useState(null);
+      const [points, setPoints] = useState([]);
+      const [stats, setStats] = useState(null);
+      const [trackedEffect, setTrackedEffect] = useState(null);
+      const [firstFrame, setFirstFrame] = useState(0);
+      const [lastFrame, setLastFrame] = useState(0);
+      const [frameStep, setFrameStep] = useState(0);
+      const [playing, setPlaying] = useState(false);
+      const [previewDone, setPreviewDone] = useState(false);
+      const [playTime, setPlayTime] = useState(0);
+      const [savingPoints, setSavingPoints] = useState(false);
+      const [addingFx, setAddingFx] = useState(false);
+      const [exportingFx, setExportingFx] = useState(false);
+      const [deletingFx, setDeletingFx] = useState(false);
+      const [notice, setNotice] = useState(null);
+      const stageRef = useRef(null);
+      const canvasRef = useRef(null);
+      const dragRef = useRef(null);
+      const directionDragRef = useRef(null);
+      const committedDirectionRef = useRef(null);
+      const presetCacheRef = useRef(new Map());
+      const brushCacheRef = useRef(new Map());
+      const strokeDragRef = useRef(null);
+      const savingRef = useRef(false);
+      const addingRef = useRef(false);
+      const visitedRef = useRef(new Set());
+      const fps = Math.max(0.01, Number(selectedState?.fps) || Number(analysis?.fps) || 8);
+      const stateFrameCount = selectedState ? selectedState.end - selectedState.start + 1 : 0;
+      const stateKey = selectedState
+        ? `${project.id}:${analysis.createdAt}:${selectedState.id}:${selectedState.start}:${selectedState.end}`
+        : '';
+      const stateEffects = selectedState
+        ? (project.effects || []).filter((item) => item.stateId === selectedState.id && item.start === selectedState.start && item.end === selectedState.end)
+        : [];
+      const applyEffect = (saved) => {
+        if (!selectedState || !saved) return;
+        const count = Math.max(1, stateFrameCount);
+        const effectFirst = fxClamp(Math.round(Number(saved.firstFrame) || 0), 0, count - 1);
+        const effectLast = fxClamp(Math.round(Number(saved.lastFrame ?? count - 1)), effectFirst, count - 1);
+        const duration = Math.round(Math.max(0.05, (selectedState.end - selectedState.start) / fps) * 100) / 100;
+        const savedLifetime = Math.round(Math.max(0.05, Number(saved.lifetime) || duration) * 100) / 100;
+        let effectPoints = Array.isArray(saved.points) ? saved.points
+          .filter((point) => point.frame >= selectedState.start + effectFirst && point.frame <= selectedState.start + effectLast)
+          .sort((a, b) => a.frame - b.frame) : [];
+        if (effectPoints.length !== effectLast - effectFirst + 1) {
+          effectPoints = fxDraftRangePoints(selectedState, effectFirst, effectLast, fps);
+        }
+        setPlaying(false);
+        setPreviewDone(false);
+        setPlayTime(0);
+        setFrameStep(0);
+        setFirstFrame(effectFirst);
+        setLastFrame(effectLast);
+        setElement(saved.element || '拳头');
+        setStyle(saved.style || 'flame');
+        setColor(saved.color || FX_STYLE_META[saved.style]?.color || FX_STYLE_META.flame.color);
+        setWidth(Number(saved.width) || 1);
+        setIntensity(Number(saved.intensity) || 1);
+        setPixelSize(Math.round(Number(saved.pixelSize) || 4));
+        setLifetime(savedLifetime);
+        setDelay(Math.max(0, Number(saved.delay) || 0));
+        setFadeIn(Math.max(0, Number(saved.fadeIn ?? Math.min(0.15, savedLifetime * 0.25))));
+        setFadeOut(Math.max(0, Number(saved.fadeOut ?? Math.min(0.25, savedLifetime * 0.35))));
+        setLoop(saved.loop === true);
+        const savedDirection = fxDirectionValue(saved.direction);
+        committedDirectionRef.current = savedDirection;
+        setDirection(savedDirection);
+        setEngine(['anormal', 'trajectory'].includes(saved.engine) ? saved.engine : 'native');
+        setPresetId(saved.presetId || null);
+        setBrushId(saved.brushId || 'crescent_blade');
+        setPresetFrames(null);
+        setBrushFrames(null);
+        setDrawingMode(false);
+        setStrokeDraft(null);
+        setStrokeUndo(null);
+        strokeDragRef.current = null;
+        setPoints(effectPoints);
+        setStats(saved.stats || null);
+        setTrackedEffect(saved);
+        visitedRef.current = new Set(effectPoints.map((point) => point.frame - selectedState.start));
+      };
+      const resetDraft = () => {
+        if (!selectedState) return;
+        const count = Math.max(1, stateFrameCount);
+        const duration = Math.round(Math.max(0.05, (selectedState.end - selectedState.start) / fps) * 100) / 100;
+        setPlaying(false);
+        setPreviewDone(false);
+        setPlayTime(0);
+        setFrameStep(0);
+        setFirstFrame(0);
+        setLastFrame(count - 1);
+        setElement('拳头');
+        setStyle('flame');
+        setColor(FX_STYLE_META.flame.color);
+        setWidth(1);
+        setIntensity(1);
+        setPixelSize(4);
+        setLifetime(duration);
+        setDelay(0);
+        setFadeIn(Math.min(0.15, duration * 0.25));
+        setFadeOut(Math.min(0.25, duration * 0.35));
+        setLoop(false);
+        committedDirectionRef.current = null;
+        setDirection(null);
+        setEngine('native');
+        setPresetId(null);
+        setBrushId('crescent_blade');
+        setPresetFrames(null);
+        setBrushFrames(null);
+        setDrawingMode(false);
+        setStrokeDraft(null);
+        setStrokeUndo(null);
+        strokeDragRef.current = null;
+        setPoints(fxDraftPoints(selectedState, fps));
+        setStats(null);
+        setTrackedEffect(null);
+        visitedRef.current = new Set([0]);
+      };
+      useEffect(() => {
+        if (!selectedState) return;
+        const saved = (project.effects || []).find((item) => item.stateId === selectedState.id && item.start === selectedState.start && item.end === selectedState.end);
+        setNotice(null);
+        if (saved) applyEffect(saved);
+        else resetDraft();
+      }, [stateKey]);
+      useEffect(() => {
+        let active = true;
+        loadAnormalRuntime().then((runtime) => {
+          if (!active) return;
+          setAnormalRuntime(runtime);
+          setAnormalCatalog(runtime.ANORMAL_PRESETS || []);
+          setAnormalBrushes(runtime.ANORMAL_BRUSHES?.length ? runtime.ANORMAL_BRUSHES : ANORMAL_BRUSH_FALLBACK);
+          setAnormalLoadError(null);
+        }).catch((error) => {
+          if (active) setAnormalLoadError(String(error?.message || error));
+        });
+        return () => { active = false; };
+      }, []);
+      useEffect(() => {
+        if (!playing) return undefined;
+        let last = performance.now();
+        const timer = setInterval(() => {
+          const now = performance.now();
+          const delta = Math.min(0.2, Math.max(0, (now - last) / 1000));
+          last = now;
+          setPlayTime((previous) => {
+            const total = Math.max(0.05, delay + lifetime);
+            let next = previous + delta;
+            if (next >= total) next = loop ? next % total : total;
+            return next;
+          });
+        }, 40);
+        return () => clearInterval(timer);
+      }, [playing, delay, lifetime, loop]);
+      useEffect(() => {
+        if (!playing || loop) return;
+        if (playTime >= delay + lifetime - 0.0001) {
+          setPlaying(false);
+          setPlayTime(delay + lifetime);
+          setPreviewDone(true);
+          setFrameStep(Math.max(0, points.length - 1));
+        }
+      }, [playing, loop, playTime, delay, lifetime, points.length]);
+      const actionDuration = Math.max(0, (Math.max(1, points.length) - 1) / fps);
+      const localPlay = Math.max(0, playTime - delay);
+      const playIndex = Math.min(Math.max(0, points.length - 1), Math.floor(Math.min(localPlay, actionDuration) * fps + 0.0001));
+      const displayStep = playing ? playIndex : Math.min(Math.max(0, frameStep), Math.max(0, points.length - 1));
+      const canvasActionTime = playing ? Math.min(localPlay, actionDuration) : frameStep / fps;
+      const canvasPhaseTime = playing ? localPlay : frameStep / fps;
+      const previewing = playing || previewDone;
+      const previewLocal = Math.max(0, playTime - delay);
+      const canvasEnvelope = previewing ? fxEnvelope(playTime, { lifetime, delay, fadeIn, fadeOut }) : 1;
+      const canvasIntro = previewing ? (fadeIn > 0.0001 ? fxClamp(previewLocal / fadeIn, 0, 1) : 1) : 1;
+      const canvasOutro = previewing && fadeOut > 0.0001
+        ? fxClamp((previewLocal - (lifetime - fadeOut)) / fadeOut, 0, 1) : 0;
+      const pixelBlock = Math.max(1, Math.round(Number(pixelSize) || 4));
+      const currentPreset = presetId ? anormalCatalog.find((item) => item.id === presetId) || null : null;
+      const currentBrush = anormalBrushes.find((item) => item.id === brushId)
+        || ANORMAL_BRUSH_FALLBACK.find((item) => item.id === brushId) || ANORMAL_BRUSH_FALLBACK[0];
+      const presetGroups = Object.entries(ANORMAL_THEME_LABELS).map(([theme, label]) => ({
+        theme, label, items: anormalCatalog.filter((item) => item.theme === theme),
+      })).filter((group) => group.items.length > 0);
+      const autoDirection = engine === 'anormal'
+        ? fxNormalizeAngle((Number(currentPreset?.baseAngle) || 0) * Math.PI / 180)
+        : engine === 'trajectory'
+          ? 0
+        : style === 'flame'
+          ? -Math.PI / 2
+          : fxAutoHeading(points, frameStep, analysis.width, analysis.height, pixelBlock);
+      const manualDirection = direction !== null;
+      const currentDirection = manualDirection ? direction : fxNormalizeAngle(autoDirection);
+      const currentPoint = points[frameStep] || points[0];
+      const blocked = savingPoints || addingFx || exportingFx || deletingFx || busy || running || exporting;
+      useEffect(() => {
+        if (engine !== 'anormal' || !presetId || !anormalRuntime) {
+          setPresetFrames(null);
+          setPresetLoading(false);
+          setPresetError(null);
+          return undefined;
+        }
+        const key = `${presetId}|${String(color).toLowerCase()}`;
+        const cached = presetCacheRef.current.get(key);
+        if (cached) {
+          setPresetFrames(cached);
+          setPresetLoading(false);
+          setPresetError(null);
+          return undefined;
+        }
+        let active = true;
+        setPresetLoading(true);
+        setPresetError(null);
+        const timer = setTimeout(() => {
+          try {
+            const rendered = anormalRuntime.renderPresetFrames(presetId, color, anormalRuntime.ANORMAL_FRAME_COUNT);
+            const entry = { ...rendered, frames: rendered.frames.map(fxFrameToCanvas) };
+            presetCacheRef.current.set(key, entry);
+            if (presetCacheRef.current.size > 12) {
+              presetCacheRef.current.delete(presetCacheRef.current.keys().next().value);
+            }
+            if (active) {
+              setPresetFrames(entry);
+              setPresetLoading(false);
+            }
+          } catch (error) {
+            if (active) {
+              setPresetFrames(null);
+              setPresetLoading(false);
+              setPresetError(String(error?.message || error));
+            }
+          }
+        }, 30);
+        return () => { active = false; clearTimeout(timer); };
+      }, [engine, presetId, color, anormalRuntime]);
+      useEffect(() => {
+        if (engine !== 'trajectory' || !anormalRuntime) {
+          setBrushFrames(null);
+          setBrushLoading(false);
+          setBrushError(null);
+          return undefined;
+        }
+        const key = JSON.stringify({
+          brushId,
+          color: String(color).toLowerCase(),
+          width: Number(width),
+          intensity: Number(intensity),
+          widthPx: analysis.width,
+          heightPx: analysis.height,
+          points: points.map((point) => [Math.round(point.x * 100000) / 100000, Math.round(point.y * 100000) / 100000]),
+        });
+        const cached = brushCacheRef.current.get(key);
+        if (cached) {
+          setBrushFrames(cached);
+          setBrushLoading(false);
+          setBrushError(null);
+          return undefined;
+        }
+        let active = true;
+        setBrushLoading(true);
+        setBrushError(null);
+        const timer = setTimeout(() => {
+          try {
+            const rendered = anormalRuntime.renderBrushFrames({
+              points,
+              brushId,
+              color,
+              widthPeak: fxBrushWidthPeak(width),
+              width: analysis.width,
+              height: analysis.height,
+              glow: fxBrushGlow(intensity),
+              strength: Number(intensity) || 1,
+            });
+            const entry = { ...rendered, frames: rendered.frames.map(fxFrameToCanvas) };
+            brushCacheRef.current.set(key, entry);
+            if (brushCacheRef.current.size > 10) {
+              brushCacheRef.current.delete(brushCacheRef.current.keys().next().value);
+            }
+            if (active) {
+              setBrushFrames(entry);
+              setBrushLoading(false);
+            }
+          } catch (error) {
+            if (active) {
+              setBrushFrames(null);
+              setBrushLoading(false);
+              setBrushError(String(error?.message || error));
+            }
+          }
+        }, 24);
+        return () => { active = false; clearTimeout(timer); };
+      }, [engine, anormalRuntime, brushId, color, width, intensity, points, analysis.width, analysis.height]);
+      const brushFrameIndex = engine === 'trajectory' && brushFrames?.frames?.length
+        ? Math.min(brushFrames.frames.length - 1,
+          Math.floor((previewing ? fxClamp(canvasPhaseTime / Math.max(0.05, actionDuration), 0, 1) : 1) * brushFrames.frames.length))
+        : 0;
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        paintEffectPreview(ctx, canvas.width, canvas.height, points, {
+          style, color, width: Number(width) || 1, intensity: Number(intensity) || 1,
+          pixelSize: pixelBlock, fps, actionTime: canvasActionTime,
+          phaseTime: canvasPhaseTime, envelope: canvasEnvelope, intro: canvasIntro, outro: canvasOutro,
+          engine, presetFrames: presetFrames?.frames,
+          presetAnchor: currentPreset?.anchor, presetBaseAngle: currentPreset?.baseAngle,
+          presetDuration: presetFrames?.durationSec, brushFrames: brushFrames?.frames,
+          brushFrameIndex, direction, showPath: !previewing,
+        });
+      }, [points, style, engine, color, width, intensity, pixelBlock, fps, canvasActionTime, canvasPhaseTime, canvasEnvelope, canvasIntro, canvasOutro, previewing, direction, presetFrames, currentPreset, brushFrames, brushFrameIndex]);
+      if (!selectedState) return null;
+      const stateFirstFrame = analysis.frames[selectedState.start];
+      if (!stateFirstFrame) return null;
+      const displayFrame = analysis.frames[Math.min(selectedState.end, selectedState.start + firstFrame + displayStep)] || stateFirstFrame;
+      const pointerPoint = (event) => {
+        const rect = stageRef.current?.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 };
+        return {
+          x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+          y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+        };
+      };
+      const savePoints = async (nextPoints, options = {}) => {
+        if (!selectedState || savingRef.current) return null;
+        savingRef.current = true;
+        setSavingPoints(true);
+        try {
+          const payload = {
+            stateId: selectedState.id,
+            firstFrame: options.firstFrame ?? firstFrame,
+            lastFrame: options.lastFrame ?? lastFrame,
+            points: nextPoints,
+            element, style, color,
+            width: Number(options.width ?? width), intensity: Number(options.intensity ?? intensity),
+            pixelSize: Number(pixelSize),
+            lifetime: Number(lifetime), delay: Number(delay), fadeIn: Number(fadeIn), fadeOut: Number(fadeOut), loop: Boolean(loop),
+            direction: options.direction !== undefined ? options.direction : direction,
+            engine, presetId: presetId || null, brushId: options.brushId ?? brushId,
+          };
+          const hasEffect = Boolean(trackedEffect?.id);
+          const data = await api(hasEffect
+            ? `/projects/${project.id}/effects/${trackedEffect.id}`
+            : `/projects/${project.id}/effects/manual`, jsonReq(hasEffect ? 'PATCH' : 'POST', payload));
+          if (data?.project) onProjectChange(data.project);
+          const effect = data.effect;
+          setElement(effect.element);
+          setStyle(effect.style);
+          setColor(effect.color);
+          setWidth(Number(effect.width) || 1);
+          setIntensity(Number(effect.intensity) || 1);
+          setPixelSize(Math.round(Number(effect.pixelSize) || 4));
+          setLifetime(Number(effect.lifetime) || lifetime);
+          setDelay(Number(effect.delay) || 0);
+          setFadeIn(Number(effect.fadeIn) || 0);
+          setFadeOut(Number(effect.fadeOut) || 0);
+          setLoop(effect.loop === true);
+          const effectDirection = fxDirectionValue(effect.direction);
+          committedDirectionRef.current = effectDirection;
+          setDirection(effectDirection);
+          setEngine(['anormal', 'trajectory'].includes(effect.engine) ? effect.engine : 'native');
+          setPresetId(effect.presetId || null);
+          setBrushId(effect.brushId || 'crescent_blade');
+          const effectFirst = fxClamp(Math.round(Number(effect.firstFrame ?? payload.firstFrame) || 0), 0, Math.max(0, stateFrameCount - 1));
+          const effectLast = fxClamp(Math.round(Number(effect.lastFrame ?? payload.lastFrame)), effectFirst, Math.max(effectFirst, stateFrameCount - 1));
+          setFirstFrame(effectFirst);
+          setLastFrame(effectLast);
+          setPoints(effect.points || nextPoints);
+          setStats(effect.stats || null);
+          setTrackedEffect(effect);
+          if (!options.silent) setNotice({ kind: 'success', text: options.successText || T('手动轨迹已保存。') });
+          return effect;
+        } catch (error) {
+          setNotice({ kind: 'error', text: T(trackedEffect?.id ? '轨迹保存失败：{n0}' : '特效创建失败：{n0}', { n0: error.message }) });
+          return null;
+        } finally {
+          savingRef.current = false;
+          setSavingPoints(false);
+        }
+      };
+      const commitDirection = async (nextDirection, options = {}) => {
+        if (!selectedState || savingRef.current) return null;
+        let normalized = null;
+        if (nextDirection !== null && nextDirection !== undefined) {
+          const angle = Number(nextDirection);
+          if (!Number.isFinite(angle)) return null;
+          normalized = fxNormalizeAngle(angle);
+        }
+        const settled = committedDirectionRef.current;
+        const unchanged = normalized === null
+          ? settled === null
+          : settled !== null && Math.abs(normalized - settled) < 0.000001;
+        if (unchanged) {
+          setDirection(normalized);
+          return trackedEffect || null;
+        }
+        const previous = options.previous !== undefined ? options.previous : direction;
+        setPlaying(false);
+        setPreviewDone(false);
+        setPlayTime(frameStep / fps);
+        setDirection(normalized);
+        const saved = await savePoints(points, { silent: true, direction: normalized });
+        if (!saved) {
+          committedDirectionRef.current = previous;
+          setDirection(previous);
+          setNotice({ kind: 'error', text: T('方向保存失败，已恢复原方向。') });
+          return null;
+        }
+        setNotice({ kind: 'success', text: options.successText || T('方向已保存。') });
+        return saved;
+      };
+      const handleRangeChange = async (field, value) => {
+        if (!selectedState || blocked || savingRef.current) return;
+        setStrokeUndo(null);
+        const parsed = Math.round(Number(value));
+        if (!Number.isFinite(parsed)) return;
+        let nextFirst = firstFrame;
+        let nextLast = lastFrame;
+        if (field === 'first') {
+          nextFirst = fxClamp(parsed, 0, Math.max(0, stateFrameCount - 1));
+          if (nextFirst > nextLast) nextLast = nextFirst;
+        } else {
+          nextLast = fxClamp(parsed, 0, Math.max(0, stateFrameCount - 1));
+          if (nextLast < nextFirst) nextFirst = nextLast;
+        }
+        if (nextFirst === firstFrame && nextLast === lastFrame) return;
+        const oldRange = { first: firstFrame, last: lastFrame, points, frameStep, playTime, playing, visited: new Set(visitedRef.current) };
+        const nextPoints = fxResizePoints(points, selectedState.start, nextFirst, nextLast, fps);
+        setPlaying(false);
+        setPlayTime(0);
+        setFirstFrame(nextFirst);
+        setLastFrame(nextLast);
+        setPoints(nextPoints);
+        setFrameStep(fxClamp(frameStep, 0, Math.max(0, nextPoints.length - 1)));
+        visitedRef.current = new Set(nextPoints.map((point) => point.frame - selectedState.start));
+        const saved = await savePoints(nextPoints, { silent: true, firstFrame: nextFirst, lastFrame: nextLast });
+        if (!saved) {
+          setFirstFrame(oldRange.first);
+          setLastFrame(oldRange.last);
+          setPoints(oldRange.points);
+          setFrameStep(oldRange.frameStep);
+          setPlayTime(oldRange.playTime);
+          setPlaying(oldRange.playing);
+          visitedRef.current = oldRange.visited;
+          return;
+        }
+        setNotice({ kind: 'success', text: T('特效范围已更新；淡入淡出保持不变。') });
+      };
+      const handleSwitchEffect = async (effect) => {
+        if (!effect || effect.id === trackedEffect?.id || blocked || savingRef.current) return;
+        if (trackedEffect?.id) {
+          const saved = await savePoints(points, { silent: true });
+          if (!saved) return;
+        }
+        applyEffect(effect);
+        setNotice(null);
+      };
+      const handleAddEffect = async () => {
+        if (!selectedState || blocked || addingRef.current) return;
+        addingRef.current = true;
+        setAddingFx(true);
+        try {
+          if (!trackedEffect?.id) {
+            await savePoints(points, { successText: T('已新建特效并切换过去。') });
+            return;
+          }
+          const savedCurrent = await savePoints(points, { silent: true });
+          if (!savedCurrent) return;
+          const duration = Math.round(Math.max(0.05, (selectedState.end - selectedState.start) / fps) * 100) / 100;
+          const data = await api(`/projects/${project.id}/effects/manual`, jsonReq('POST', {
+            stateId: selectedState.id,
+            firstFrame: 0,
+            lastFrame: Math.max(0, stateFrameCount - 1),
+            points: fxDraftRangePoints(selectedState, 0, Math.max(0, stateFrameCount - 1), fps),
+            element: T('特效'),
+            style: 'flame',
+            color: FX_STYLE_META.flame.color,
+            width: 1,
+            intensity: 1,
+            pixelSize: 4,
+            lifetime: duration,
+            delay: 0,
+            fadeIn: Math.min(0.15, duration * 0.25),
+            fadeOut: Math.min(0.25, duration * 0.35),
+            loop: false,
+            direction: null,
+            engine: 'native',
+            presetId: null,
+            brushId: 'crescent_blade',
+          }));
+          if (data?.project) onProjectChange(data.project);
+          if (!data?.effect) throw new Error('missing effect');
+          applyEffect(data.effect);
+          setNotice({ kind: 'success', text: T('已新建特效并切换过去。') });
+        } catch (error) {
+          setNotice({ kind: 'error', text: T('特效创建失败：{n0}', { n0: error.message }) });
+        } finally {
+          addingRef.current = false;
+          setAddingFx(false);
+        }
+      };
+      const onPointerDown = (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (blocked || !points.length) return;
+        setStrokeUndo(null);
+        event.preventDefault();
+        const point = pointerPoint(event);
+        const index = playing ? playIndex : frameStep;
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
+        setPlaying(false);
+        setNotice(null);
+        setFrameStep(index);
+        setPlayTime(index / fps);
+        visitedRef.current.add(index);
+        const next = points.map((item, itemIndex) => (itemIndex === index ? { ...item, x: point.x, y: point.y, confidence: 1 } : item));
+        dragRef.current = { index, prevPoints: points, latest: next };
+        setPoints(next);
+      };
+      const onPointerMove = (event) => {
+        const drag = dragRef.current;
+        if (!drag) return;
+        const point = pointerPoint(event);
+        const next = drag.latest.map((item, itemIndex) => (itemIndex === drag.index ? { ...item, x: point.x, y: point.y, confidence: 1 } : item));
+        drag.latest = next;
+        setPoints(next);
+      };
+      const finishPointer = async (event) => {
+        const drag = dragRef.current;
+        if (!drag) return;
+        dragRef.current = null;
+        try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+        if (event.type === 'pointercancel') {
+          setPoints(drag.prevPoints);
+          return;
+        }
+        setPoints(drag.latest);
+        const saved = await savePoints(drag.latest, { successText: T('第 {n0} 帧位置已保存。', { n0: selectedState.start + firstFrame + drag.index + 1 }) });
+        if (!saved) setPoints(drag.prevPoints);
+      };
+      const directionFromPointer = (event) => {
+        const rect = stageRef.current?.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0 || !currentPoint) return currentDirection;
+        const centerX = rect.left + currentPoint.x * rect.width;
+        const centerY = rect.top + currentPoint.y * rect.height;
+        let angle = Math.atan2(event.clientY - centerY, event.clientX - centerX);
+        if (event.shiftKey) {
+          const snap = Math.PI / 12;
+          angle = Math.round(angle / snap) * snap;
+        }
+        return fxNormalizeAngle(angle);
+      };
+      const onDirectionDown = (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (blocked || savingRef.current || !currentPoint) return;
+        event.preventDefault();
+        event.stopPropagation();
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
+        setPlaying(false);
+        setPreviewDone(false);
+        setNotice(null);
+        const startAngle = fxNormalizeAngle(currentDirection);
+        directionDragRef.current = {
+          previous: direction,
+          startAngle,
+          latest: startAngle,
+          moved: false,
+        };
+      };
+      const onDirectionMove = (event) => {
+        const drag = directionDragRef.current;
+        if (!drag) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const next = directionFromPointer(event);
+        if (!drag.moved) {
+          const delta = Math.abs(next - drag.startAngle);
+          if (Math.min(delta, Math.PI * 2 - delta) < 0.012) return;
+          drag.moved = true;
+        }
+        drag.latest = next;
+        setDirection(next);
+      };
+      const finishDirection = (event) => {
+        const drag = directionDragRef.current;
+        if (!drag) return;
+        directionDragRef.current = null;
+        event.preventDefault();
+        event.stopPropagation();
+        try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+        if (event.type === 'pointercancel' || !drag.moved) {
+          setDirection(drag.previous);
+          return;
+        }
+        setDirection(drag.latest);
+        void commitDirection(drag.latest, {
+          previous: drag.previous,
+          successText: T('方向已保存。'),
+        });
+      };
+      const handleAutoDirection = (event) => {
+        if (blocked || savingRef.current) return;
+        const useAuto = event.target.checked;
+        if (useAuto) {
+          if (direction !== null) {
+            void commitDirection(null, { previous: direction, successText: T('已切换为自动方向。') });
+          }
+        } else {
+          if (direction === null) {
+            void commitDirection(fxNormalizeAngle(autoDirection), {
+              previous: null,
+              successText: T('已切换为手动方向，拖动箭头或输入角度调整。'),
+            });
+          }
+        }
+      };
+      const toggleDrawingMode = () => {
+        if (blocked || savingRef.current) return;
+        setPlaying(false);
+        setPreviewDone(false);
+        setNotice(null);
+        strokeDragRef.current = null;
+        setStrokeDraft(null);
+        setDrawingMode((active) => !active);
+      };
+      const beginStroke = (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (blocked || savingRef.current || !points.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
+        const point = pointerPoint(event);
+        setPlaying(false);
+        setPreviewDone(false);
+        setNotice(null);
+        strokeDragRef.current = {
+          raw: [point],
+          previous: {
+            points,
+            frameStep,
+            playTime,
+            visited: new Set(visitedRef.current),
+          },
+        };
+        setStrokeDraft([point]);
+      };
+      const moveStroke = (event) => {
+        const drag = strokeDragRef.current;
+        if (!drag) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const point = pointerPoint(event);
+        const last = drag.raw[drag.raw.length - 1];
+        const rect = stageRef.current?.getBoundingClientRect();
+        const pixelDistance = Math.hypot((point.x - last.x) * (rect?.width || 1), (point.y - last.y) * (rect?.height || 1));
+        if (pixelDistance < 2.5) return;
+        drag.raw.push(point);
+        setStrokeDraft(drag.raw.slice());
+      };
+      const finishStroke = async (event) => {
+        const drag = strokeDragRef.current;
+        if (!drag) return;
+        strokeDragRef.current = null;
+        event.preventDefault();
+        event.stopPropagation();
+        try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+        if (event.type === 'pointercancel') {
+          setStrokeDraft(null);
+          return;
+        }
+        const raw = drag.raw;
+        const rect = stageRef.current?.getBoundingClientRect();
+        let drawnPixels = 0;
+        for (let index = 1; index < raw.length; index += 1) {
+          drawnPixels += Math.hypot((raw[index].x - raw[index - 1].x) * (rect?.width || 1),
+            (raw[index].y - raw[index - 1].y) * (rect?.height || 1));
+        }
+        setStrokeDraft(null);
+        if (raw.length < 2 || drawnPixels < 10) {
+          setNotice({ kind: 'info', text: T('线条太短，请在画面上拖动绘制更长的一笔。') });
+          return;
+        }
+        const nextPoints = fxPointsFromStroke(raw, selectedState, firstFrame, lastFrame, fps, analysis.width, analysis.height);
+        const previous = drag.previous;
+        setPoints(nextPoints);
+        setFrameStep(0);
+        setPlayTime(0);
+        visitedRef.current = new Set(nextPoints.map((point) => point.frame - selectedState.start));
+        const saved = await savePoints(nextPoints, { silent: true });
+        if (!saved) {
+          setPoints(previous.points);
+          setFrameStep(previous.frameStep);
+          setPlayTime(previous.playTime);
+          visitedRef.current = previous.visited;
+          return;
+        }
+        setStrokeUndo(previous);
+        setNotice({ kind: 'success', text: T('已按笔迹生成 {n0} 个轨迹点。', { n0: nextPoints.length }) });
+      };
+      const undoStroke = async () => {
+        if (!strokeUndo || blocked || savingRef.current) return;
+        const previous = strokeUndo;
+        const current = {
+          points,
+          frameStep,
+          playTime,
+          visited: new Set(visitedRef.current),
+        };
+        setPoints(previous.points);
+        setFrameStep(previous.frameStep);
+        setPlayTime(previous.playTime);
+        visitedRef.current = new Set(previous.visited);
+        const saved = await savePoints(previous.points, { silent: true });
+        if (!saved) {
+          setPoints(current.points);
+          setFrameStep(current.frameStep);
+          setPlayTime(current.playTime);
+          visitedRef.current = current.visited;
+          return;
+        }
+        setStrokeUndo(null);
+        setNotice({ kind: 'success', text: T('已撤销画线生成。') });
+      };
+      const goToFrame = async (target, copyCurrent) => {
+        if (blocked || target < 0 || target >= points.length || target === frameStep) return;
+        setPlaying(false);
+        let nextPoints = points;
+        let changed = false;
+        if (copyCurrent && !visitedRef.current.has(target)) {
+          setStrokeUndo(null);
+          const source = points[frameStep] || points[0];
+          nextPoints = points.map((item, index) => (index === target ? { ...item, x: source.x, y: source.y, confidence: 1 } : item));
+          setPoints(nextPoints);
+          changed = true;
+        }
+        visitedRef.current.add(target);
+        setFrameStep(target);
+        setPlayTime(target / fps);
+        if (changed || !trackedEffect) {
+          const saved = await savePoints(nextPoints, { silent: true });
+          if (!saved) setPoints(points);
+        }
+      };
+      const jumpToFrame = (value) => {
+        if (blocked || !points.length) return;
+        const target = Math.max(0, Math.min(points.length - 1, Number(value) || 0));
+        setPlaying(false);
+        visitedRef.current.add(target);
+        setFrameStep(target);
+        setPlayTime(target / fps);
+      };
+      const togglePlayback = () => {
+        if (blocked) return;
+        if (playing) {
+          setPlaying(false);
+          setPreviewDone(false);
+          return;
+        }
+        setNotice(null);
+        setPreviewDone(false);
+        setPlayTime(0);
+        setPlaying(true);
+      };
+      const wakeEditingPreview = (event) => {
+        const target = event?.target;
+        if (target && typeof target.closest === 'function' && target.closest('[data-fx-play]')) return;
+        if (previewDone) setPreviewDone(false);
+      };
+      const handleStyle = (event) => {
+        const next = event.target.value;
+        const previousMeta = FX_STYLE_META[style];
+        const nextMeta = FX_STYLE_META[next];
+        if (!nextMeta) return;
+        setStyle(next);
+        if (!previousMeta || String(color).toLowerCase() === previousMeta.color.toLowerCase()) setColor(nextMeta.color);
+      };
+      const handleEngine = (event) => {
+        const requested = event.target.value;
+        const next = ['anormal', 'trajectory'].includes(requested) ? requested : 'native';
+        if (next === engine) return;
+        if (next === 'anormal') {
+          const fallback = anormalCatalog[0] || { id: 'fireball_comet', defaultColor: '#ff7a2f', name: '烈焰彗星火球' };
+          const preset = currentPreset || anormalCatalog.find((item) => item.id === presetId) || fallback;
+          if (!presetId || presetId !== preset.id) setPresetId(preset.id);
+          const nativeMeta = FX_STYLE_META[style];
+          if (!nativeMeta || String(color).toLowerCase() === nativeMeta.color.toLowerCase()) setColor(preset.defaultColor);
+        }
+        setDrawingMode(next === 'trajectory');
+        setStrokeDraft(null);
+        strokeDragRef.current = null;
+        setEngine(next);
+      };
+      const handleBrush = async (event) => {
+        const next = anormalBrushes.find((item) => item.id === event.target.value)
+          || ANORMAL_BRUSH_FALLBACK.find((item) => item.id === event.target.value);
+        if (!next || next.id === brushId || blocked) return;
+        const previous = brushId;
+        setBrushId(next.id);
+        setPlaying(false);
+        setPreviewDone(false);
+        const saved = await savePoints(points, { silent: true, brushId: next.id });
+        if (!saved) setBrushId(previous);
+      };
+      const commitBrushLook = async (field, value) => {
+        if (!selectedState || blocked) return;
+        const numeric = Number(value);
+        const previous = Number(trackedEffect?.[field] ?? (field === 'width' ? width : intensity));
+        if (!Number.isFinite(numeric) || Math.abs(numeric - previous) < 0.000001) return;
+        const saved = await savePoints(points, { silent: true, [field]: numeric });
+        if (!saved) {
+          if (field === 'width') setWidth(previous);
+          else setIntensity(previous);
+        }
+      };
+      const handlePreset = (event) => {
+        const next = anormalCatalog.find((item) => item.id === event.target.value);
+        if (!next) return;
+        const previousDefault = currentPreset?.defaultColor || FX_STYLE_META[style]?.color || '';
+        if (!currentPreset || String(color).toLowerCase() === String(previousDefault).toLowerCase()) setColor(next.defaultColor);
+        setPresetId(next.id);
+      };
+      const handleExport = async () => {
+        if (blocked || exportingFx) return;
+        setExportingFx(true);
+        setNotice(null);
+        try {
+          const effect = await savePoints(points, { silent: true });
+          if (!effect) return;
+          const data = await api(`/projects/${project.id}/effects/export`, jsonReq('POST', {
+            effectId: effect.id, element: effect.element, style: effect.style, color: effect.color,
+            width: Number(effect.width), intensity: Number(effect.intensity), pixelSize: Number(effect.pixelSize),
+            lifetime: Number(effect.lifetime), delay: Number(effect.delay), fadeIn: Number(effect.fadeIn), fadeOut: Number(effect.fadeOut),
+            loop: Boolean(effect.loop), firstFrame: effect.firstFrame ?? firstFrame, lastFrame: effect.lastFrame ?? lastFrame,
+          }));
+          if (data?.project) onProjectChange(data.project);
+          setTrackedEffect(data.effect);
+          setNotice({ kind: 'success', text: T('特效脚本包已生成，可下载 ZIP。') });
+        } catch (error) {
+          setNotice({ kind: 'error', text: T('导出特效失败：{n0}', { n0: error.message }) });
+        } finally {
+          setExportingFx(false);
+        }
+      };
+      const handleDelete = async () => {
+        if (!trackedEffect || blocked) return;
+        setDeletingFx(true);
+        setNotice(null);
+        try {
+          const data = await api(`/projects/${project.id}/effects/${trackedEffect.id}`, { method: 'DELETE' });
+          if (data?.project) onProjectChange(data.project);
+          const remaining = (data?.project?.effects || []).find((item) => item.stateId === selectedState.id
+            && item.start === selectedState.start && item.end === selectedState.end);
+          if (remaining) applyEffect(remaining);
+          else resetDraft();
+          setNotice({ kind: 'info', text: T('已删除该特效。') });
+        } catch (error) {
+          setNotice({ kind: 'error', text: T('删除特效失败：{n0}', { n0: error.message }) });
+        } finally {
+          setDeletingFx(false);
+        }
+      };
+      const exportInfo = trackedEffect?.export || null;
+      return h('section', {
+        className: 'vss-card vss-fx-card',
+        onPointerDownCapture: wakeEditingPreview,
+        onKeyDownCapture: wakeEditingPreview,
+      },
+        h('div', { className: 'vss-card-head' },
+          h('div', null,
+            h('h2', { className: 'vss-card-title' }, h(Icon, { name: 'sparkles', size: 15 }), T('动作特效')),
+            h('p', { className: 'vss-hint', style: { marginTop: 3 } }, T('每个动作可添加多个特效，逐帧拖动标记定位；首尾帧只限定轨迹，淡入淡出独立控制。')),
+          ),
+          h('div', { className: 'vss-timeline-meta' },
+            h('span', { className: 'vss-badge vss-badge--brand' }, displayStateName(selectedState)),
+            trackedEffect && h('span', { className: 'vss-badge vss-badge--ok' }, h(Icon, { name: 'check', size: 11 }), T('已保存')),
+          ),
+        ),
+        h('div', { className: 'vss-fx-tabs', role: 'tablist', 'aria-label': T('动作特效列表') },
+          stateEffects.map((effect, index) => {
+            const active = trackedEffect?.id === effect.id;
+            const effectFirst = fxClamp(Math.round(Number(effect.firstFrame) || 0), 0, Math.max(0, stateFrameCount - 1));
+            const effectLast = fxClamp(Math.round(Number(effect.lastFrame ?? stateFrameCount - 1)), effectFirst, Math.max(effectFirst, stateFrameCount - 1));
+            return h('button', {
+              key: effect.id, type: 'button', role: 'tab', className: 'vss-fx-tab',
+              'data-testid': 'vss-fx-tab', 'data-active': active ? 'true' : 'false', 'aria-selected': active,
+              title: T('切换到此特效'), disabled: blocked,
+              onClick: () => { void handleSwitchEffect(effect); },
+            },
+              h('span', { className: 'vss-fx-tab-dot', style: { background: effect.color || FX_STYLE_META[effect.style]?.color || FX_STYLE_META.flame.color } }),
+              h('span', { className: 'vss-fx-tab-name' }, effect.element || T('特效')),
+              h('span', { className: 'vss-fx-tab-range' }, T('第 {n0}–{n1} 帧', { n0: effectFirst + 1, n1: effectLast + 1 })),
+            );
+          }),
+          h('button', {
+            type: 'button', className: 'vss-btn vss-btn--sm vss-fx-add', 'data-testid': 'vss-fx-add',
+            onClick: () => { void handleAddEffect(); }, disabled: blocked,
+          },
+            addingFx ? h('span', { className: 'vss-spinner', style: { width: 10, height: 10, borderWidth: 1.5 } }) : h('span', { 'aria-hidden': 'true' }, '+'),
+            T(addingFx ? '新建中…' : '新建特效')),
+        ),
+        notice && h(Notice, { notice, onDismiss: () => setNotice(null) }),
+        h('div', { className: 'vss-fx-layout' },
+          h('div', { className: 'vss-fx-visual' },
+            h('div', {
+              ref: stageRef, className: `vss-fx-stage${drawingMode ? ' vss-fx-stage--drawing' : ''}`, tabIndex: 0, role: 'group',
+              'aria-label': T('手动逐帧编排画布'), 'data-testid': 'vss-fx-stage',
+              style: { aspectRatio: `${analysis.width} / ${analysis.height}`, '--vss-fx-color': color },
+              onPointerDown: drawingMode ? beginStroke : onPointerDown,
+              onPointerMove: drawingMode ? moveStroke : onPointerMove,
+              onPointerUp: drawingMode ? finishStroke : finishPointer,
+              onPointerCancel: drawingMode ? finishStroke : finishPointer,
+            },
+              h('img', {
+                className: 'vss-fx-frame', src: mediaUrl(project.id, displayFrame.file, `${analysis.createdAt}-${displayFrame.index}-fx`),
+                alt: `${displayStateName(selectedState)} ${T('帧 {n0} / {n1}', { n0: displayFrame.index + 1, n1: analysis.frames.length })}`,
+                draggable: false,
+              }),
+              h('canvas', {
+                ref: canvasRef, className: 'vss-fx-canvas', width: analysis.width, height: analysis.height,
+                'aria-hidden': 'true',
+              }),
+              !playing && currentPoint && h('div', {
+                className: 'vss-fx-point-handle',
+                'data-testid': 'vss-fx-point-handle',
+                style: { left: `${currentPoint.x * 100}%`, top: `${currentPoint.y * 100}%` },
+                title: T('拖动标记设置当前帧位置'),
+              }),
+              !playing && !drawingMode && engine !== 'trajectory' && currentPoint && h('div', {
+                className: 'vss-fx-direction',
+                style: {
+                  left: `${currentPoint.x * 100}%`, top: `${currentPoint.y * 100}%`,
+                  transform: `rotate(${currentDirection}rad)`,
+                },
+              },
+                h('span', { className: 'vss-fx-direction-line', 'aria-hidden': 'true' }),
+                h('button', {
+                  type: 'button', className: 'vss-fx-direction-handle', 'data-testid': 'vss-fx-direction-handle',
+                  'aria-label': T('拖动旋转特效方向（按住 Shift 吸附 15°）'),
+                  title: T('拖动旋转特效方向（按住 Shift 吸附 15°）'), disabled: blocked,
+                  onPointerDown: onDirectionDown, onPointerMove: onDirectionMove,
+                  onPointerUp: finishDirection, onPointerCancel: finishDirection,
+                }, h('span', { 'aria-hidden': 'true' })),
+              ),
+              drawingMode && strokeDraft && strokeDraft.length > 1 && h('svg', {
+                className: 'vss-fx-stroke', viewBox: '0 0 1 1', preserveAspectRatio: 'none', 'aria-hidden': 'true',
+              },
+                h('polyline', {
+                  className: 'vss-fx-stroke-shadow', fill: 'none', vectorEffect: 'non-scaling-stroke',
+                  points: strokeDraft.map((point) => `${point.x},${point.y}`).join(' '),
+                }),
+                h('polyline', {
+                  className: 'vss-fx-stroke-line', fill: 'none', vectorEffect: 'non-scaling-stroke',
+                  points: strokeDraft.map((point) => `${point.x},${point.y}`).join(' '),
+                }),
+              ),
+              h('span', { className: 'vss-fx-stage-pill' },
+                previewDone
+                  ? `${displayStateName(selectedState)} · ${T('预览结束')}`
+                  : playing
+                    ? `${displayStateName(selectedState)} · ${T('播放特效预览')}`
+                    : `${displayStateName(selectedState)} · ${T('帧 {n0} / {n1}', { n0: firstFrame + frameStep + 1, n1: stateFrameCount })}`),
+            ),
+            h('div', { className: 'vss-fx-stage-foot' },
+              h('div', { className: 'vss-timeline-meta' },
+                h('button', {
+                  type: 'button', className: 'vss-btn vss-btn--sm', 'data-fx-play': 'true',
+                  onClick: togglePlayback, disabled: blocked,
+                  'aria-label': T(playing ? '暂停' : previewDone ? '重播' : '播放'),
+                }, h(Icon, { name: playing ? 'pause' : 'play', size: 12 }), T(playing ? '暂停' : previewDone ? '重播' : '播放')),
+                h('button', {
+                  type: 'button', className: 'vss-btn vss-btn--sm', onClick: () => { void goToFrame(frameStep - 1, false); },
+                  disabled: blocked || playing || frameStep <= 0,
+                }, h(Icon, { name: 'left', size: 12 }), T('上一帧')),
+                h('button', {
+                  type: 'button', className: 'vss-btn vss-btn--sm vss-fx-next', 'data-testid': 'vss-fx-next',
+                  onClick: () => { void goToFrame(frameStep + 1, true); },
+                  disabled: blocked || playing || frameStep >= points.length - 1,
+                }, T('下一帧'), h(Icon, { name: 'right', size: 12 })),
+                points.length > 1 && h('input', {
+                  type: 'range', className: 'vss-range', style: { width: 110 }, min: 0, max: points.length - 1, step: 1, value: displayStep,
+                  disabled: blocked || playing, 'aria-label': T('预览帧'), onChange: (event) => jumpToFrame(event.target.value),
+                }),
+              ),
+              !playing && h('span', { className: 'vss-hint' },
+                T(previewDone ? '预览结束，点击画面或修改参数继续编辑'
+                  : drawingMode ? '按住并拖动鼠标或触控笔，在画面上画线生成轨迹'
+                    : '暂停后拖动圆点，逐帧设置位置')),
+            ),
+          h('div', { className: 'vss-fx-spatial-controls' },
+            h('div', { className: 'vss-fx-draw-tools' },
+              h('button', {
+                type: 'button', className: `vss-btn vss-btn--sm vss-fx-draw-toggle${drawingMode ? ' vss-btn--primary' : ''}`,
+                'data-testid': 'vss-fx-draw-toggle', 'data-active': drawingMode ? 'true' : 'false',
+                'aria-pressed': drawingMode, disabled: blocked, onClick: toggleDrawingMode,
+              }, h(Icon, { name: 'pen', size: 13 }), T(drawingMode ? '退出画线' : '画线生成轨迹')),
+              strokeUndo && h('button', {
+                type: 'button', className: 'vss-btn vss-btn--sm vss-btn--quiet', 'data-testid': 'vss-fx-stroke-undo',
+                disabled: blocked, onClick: () => { void undoStroke(); },
+              }, h(Icon, { name: 'undo', size: 13 }), T('撤销画线')),
+              h('span', { className: 'vss-hint vss-fx-draw-hint' },
+                T(drawingMode
+                  ? '在画面上按住并画线，松开后自动平滑并分配到首尾帧；画线会替换当前轨迹，可随时撤销。'
+                  : '也可以直接在画面上画一笔，自动生成整条逐帧轨迹。')),
+            ),
+            h('div', { className: 'vss-grid2' },
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('首帧')),
+                h('select', {
+                  className: 'vss-select', value: firstFrame + 1, disabled: blocked, 'data-testid': 'vss-fx-range-start',
+                  'aria-label': T('特效首帧'), onChange: (event) => { void handleRangeChange('first', Number(event.target.value) - 1); },
+                }, Array.from({ length: stateFrameCount }, (_, index) => h('option', { key: index, value: index + 1 }, T('第 {n0} 帧', { n0: index + 1 })))),
+              ),
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('尾帧')),
+                h('select', {
+                  className: 'vss-select', value: lastFrame + 1, disabled: blocked, 'data-testid': 'vss-fx-range-end',
+                  'aria-label': T('特效尾帧'), onChange: (event) => { void handleRangeChange('last', Number(event.target.value) - 1); },
+                }, Array.from({ length: stateFrameCount }, (_, index) => h('option', { key: index, value: index + 1 }, T('第 {n0} 帧', { n0: index + 1 })))),
+              ),
+            ),
+            h('p', { className: 'vss-hint vss-fx-range-hint' },
+              T('首尾帧只限定轨迹采样范围；淡入淡出由生命周期独立控制，超过尾帧时会停在最后位置继续播放并淡出。')),
+            engine !== 'trajectory' && h('div', { className: 'vss-fx-direction-row' },
+              h('label', { className: 'vss-check vss-fx-auto-direction' },
+                h('input', {
+                  type: 'checkbox', checked: !manualDirection, disabled: blocked,
+                  'data-testid': 'vss-fx-direction-auto', onChange: handleAutoDirection,
+                }),
+                T('自动方向'),
+              ),
+              h('div', { className: 'vss-fx-direction-number' },
+                h(FxNumberInput, {
+                  label: T('方向（度）'), value: Math.round((currentDirection * 180) / Math.PI) % 360,
+                  min: 0, max: 359, step: 1, disabled: blocked,
+                  onChange: (value) => {
+                    setDirection(fxNormalizeAngle((value * Math.PI) / 180));
+                    setPreviewDone(false);
+                  },
+                  onCommit: (value) => {
+                    void commitDirection((value * Math.PI) / 180, {
+                      previous: committedDirectionRef.current,
+                      successText: T('方向已保存。'),
+                    });
+                  },
+                }),
+              ),
+            ),
+            engine !== 'trajectory' && h('p', { className: 'vss-hint vss-fx-direction-hint' },
+              engine === 'anormal'
+                ? T('0° 向右、顺时针增大。自动方向保持 Anormal 预设的原始朝向；拖动箭头或输入角度后会整张旋转并保存为手动方向，按住 Shift 吸附 15°。')
+                : T('0° 向右、顺时针增大。自动方向由轨迹推算（火焰默认向上）；拖动画面上的箭头可旋转方向，按住 Shift 吸附 15°。取消自动或拖动箭头后会保存为手动方向。')),
+          ),
+          ),
+          h('div', { className: 'vss-fx-controls' },
+            h('div', { className: 'vss-fx-control-col vss-fx-control-col--looks' },
+            h('label', { className: 'vss-field' },
+              h('span', { className: 'vss-field-label' }, T('元素名称')),
+              h('input', {
+                className: 'vss-input', value: element, maxLength: 32, list: 'vss-fx-element-options', disabled: blocked,
+                placeholder: T('拳头'), onChange: (event) => setElement(event.target.value),
+              }),
+            ),
+            h('div', { className: 'vss-grid2' },
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('渲染引擎')),
+                h('select', {
+                  className: 'vss-select', value: engine, disabled: blocked, 'data-testid': 'vss-fx-engine',
+                  onChange: handleEngine,
+                },
+                  h('option', { value: 'native' }, T('原生像素引擎')),
+                  h('option', { value: 'anormal' }, 'Anormal VFX'),
+                  h('option', { value: 'trajectory' }, T('Anormal 轨迹笔触')),
+                ),
+              ),
+              h('div', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('主色')),
+                h('div', { className: 'vss-color-row' },
+                  h('input', {
+                    type: 'color', className: 'vss-color-input', value: color, disabled: blocked,
+                    'aria-label': T('主色'), onChange: (event) => setColor(event.target.value),
+                  }),
+                  h('span', { className: 'vss-color-code' }, String(color).toUpperCase()),
+                ),
+              ),
+            ),
+            engine === 'native' ? h('label', { className: 'vss-field' },
+              h('span', { className: 'vss-field-label' }, T('特效风格')),
+              h('select', { className: 'vss-select', value: style, disabled: blocked, onChange: handleStyle },
+                FX_STYLE_ORDER.map((key) => h('option', { key, value: key }, T(FX_STYLE_META[key].label)))),
+            ) : engine === 'anormal' ? h('div', { className: 'vss-anormal-preset' },
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('Anormal VFX 预设')),
+                h('select', {
+                  className: 'vss-select', value: presetId || '', disabled: blocked || anormalCatalog.length === 0,
+                  'data-testid': 'vss-fx-anormal-preset', onChange: handlePreset,
+                },
+                  anormalCatalog.length === 0 && h('option', { value: presetId || '' },
+                    T(anormalLoadError ? '预设加载失败' : '正在加载预设…')),
+                  presetGroups.map((group) => h('optgroup', {
+                    key: group.theme, label: `${T(group.label)} · ${group.items.length}`,
+                  }, group.items.map((item) => h('option', { key: item.id, value: item.id }, `${T(item.name)} · ${T(ANORMAL_PHASE_LABELS[item.phase] || item.phase)}`)))),
+                ),
+              ),
+              currentPreset && h('p', { className: 'vss-hint vss-fx-preset-hint' },
+                `${T(currentPreset.name)} · ${T(ANORMAL_THEME_LABELS[currentPreset.theme] || currentPreset.theme)} / ${T(ANORMAL_PHASE_LABELS[currentPreset.phase] || currentPreset.phase)} · ${currentPreset.summary}`),
+              anormalLoadError && h('p', { className: 'vss-hint vss-fx-preset-error' },
+                T('Anormal VFX 预设加载失败：{n0}', { n0: anormalLoadError })),
+              presetError && h('p', { className: 'vss-hint vss-fx-preset-error' },
+                T('Anormal VFX 预设渲染失败：{n0}', { n0: presetError })),
+              presetLoading && h('p', { className: 'vss-hint vss-fx-preset-hint' }, T('正在准备预设帧…')),
+              h('p', { className: 'vss-hint vss-fx-preset-hint' },
+                T('Anormal 预设自带造型与内部动画；像素块大小控制整体缩放，主色、方向、生命周期和逐帧轨迹仍可调整。')),
+            ) : h('div', { className: 'vss-anormal-preset vss-brush-preset' },
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' }, T('笔触类型')),
+                h('select', {
+                  className: 'vss-select', value: brushId, disabled: blocked || anormalBrushes.length === 0,
+                  'data-testid': 'vss-fx-brush', onChange: handleBrush,
+                }, (anormalBrushes.length ? anormalBrushes : ANORMAL_BRUSH_FALLBACK).map((item) => h('option', { key: item.id, value: item.id }, T(item.name)))),
+              ),
+              currentBrush && h('p', { className: 'vss-hint vss-fx-preset-hint' },
+                `${T(currentBrush.name)} · ${T(currentBrush.description)}`),
+              brushLoading && h('p', { className: 'vss-hint vss-fx-preset-hint' }, T('正在沿轨迹生成笔触…')),
+              brushError && h('p', { className: 'vss-hint vss-fx-preset-error' },
+                T('轨迹笔触渲染失败：{n0}', { n0: brushError })),
+              brushFrames && !brushFrames.valid && h('p', { className: 'vss-hint vss-fx-brush-empty' },
+                T('当前轨迹过短：点击“画线生成轨迹”，在画面上画一笔。')),
+              h('p', { className: 'vss-hint vss-fx-preset-hint' },
+                T('五种笔触各有独立的骨架、刃口、飞白与切面；主色作为基调，冷白电芯、金白焰心、墨色与冰青晶面会按类型变化。')),
+            ),
+            engine !== 'anormal' && h('div', { className: 'vss-grid2' },
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' },
+                  engine === 'trajectory' ? T('笔触宽度') : T('拖尾宽度'),
+                  h('span', { className: 'vss-field-value' }, `${Number(width).toFixed(2)}×`)),
+                h('input', {
+                  type: 'range', className: 'vss-range', min: 0.4, max: 3, step: 0.05, value: width, disabled: blocked,
+                  onChange: (event) => setWidth(Number(event.target.value)),
+                  onPointerUp: (event) => { void commitBrushLook('width', event.currentTarget.value); },
+                  onKeyUp: (event) => { void commitBrushLook('width', event.currentTarget.value); },
+                }),
+              ),
+              h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' },
+                  T('特效强度'),
+                  h('span', { className: 'vss-field-value' }, `${Number(intensity).toFixed(2)}×`)),
+                h('input', {
+                  type: 'range', className: 'vss-range', min: 0.2, max: 2, step: 0.05, value: intensity, disabled: blocked,
+                  onChange: (event) => setIntensity(Number(event.target.value)),
+                  onPointerUp: (event) => { void commitBrushLook('intensity', event.currentTarget.value); },
+                  onKeyUp: (event) => { void commitBrushLook('intensity', event.currentTarget.value); },
+                }),
+              ),
+            ),
+            h('div', { className: 'vss-grid2' },
+              engine !== 'trajectory' && h('label', { className: 'vss-field' },
+                h('span', { className: 'vss-field-label' },
+                  engine === 'anormal' ? T('像素大小（缩放）') : T('像素块大小'),
+                  h('span', { className: 'vss-field-value' }, `${Math.round(Number(pixelSize) || 4)} px`)),
+                h('input', {
+                  type: 'range', className: 'vss-range', min: 1, max: 16, step: 1, value: pixelSize, disabled: blocked,
+                  onChange: (event) => setPixelSize(Number(event.target.value)),
+                }),
+              ),
+              h('label', { className: 'vss-check vss-fx-loop' },
+                h('input', { type: 'checkbox', checked: loop, disabled: blocked, onChange: (event) => setLoop(event.target.checked) }),
+                T('循环播放'),
+              ),
+            ),
+            ),
+            h('div', { className: 'vss-fx-control-col vss-fx-control-col--lifecycle' },
+            h('div', { className: 'vss-section-title' }, T('生命周期')),
+            h('div', { className: 'vss-grid2' },
+              h(FxNumberInput, { label: T('存留时间（秒）'), value: lifetime, min: 0.05, max: 30, step: 0.05, disabled: blocked, onChange: setLifetime }),
+              h(FxNumberInput, { label: T('延迟（秒）'), value: delay, min: 0, max: 10, step: 0.05, disabled: blocked, onChange: setDelay }),
+              h(FxNumberInput, { label: T('淡入（秒）'), value: fadeIn, min: 0, max: 10, step: 0.05, disabled: blocked, onChange: setFadeIn }),
+              h(FxNumberInput, { label: T('淡出（秒）'), value: fadeOut, min: 0, max: 10, step: 0.05, disabled: blocked, onChange: setFadeOut }),
+            ),
+            h('p', { className: 'vss-hint vss-fx-lifecycle-hint' },
+              T('淡入 / 淡出同时控制成形、透明度与像素消散；设为 0 会立即出现或消失。')),
+            h('div', { className: 'vss-fx-actions' },
+              h('button', {
+                type: 'button', className: 'vss-btn vss-btn--primary', 'data-testid': 'vss-fx-export',
+                onClick: handleExport, disabled: blocked || exportingFx || points.length === 0,
+              }, exportingFx ? h('span', { className: 'vss-spinner', style: { width: 11, height: 11, borderWidth: 1.5 } }) : h(Icon, { name: 'download', size: 14 }),
+              T(exportingFx ? '打包中…' : '导出特效脚本包 ZIP')),
+              trackedEffect && h('button', {
+                type: 'button', className: 'vss-btn vss-btn--sm vss-btn--quiet', onClick: handleDelete, disabled: blocked,
+              }, T(deletingFx ? '删除中…' : '删除特效')),
+            ),
+            points.length > 0 && h('div', { className: 'vss-fx-stats' },
+              h('span', null, T('第 {n0}–{n1} 帧', { n0: firstFrame + 1, n1: lastFrame + 1 })),
+              h('span', null, h('strong', null, `${points.length}`), ` ${T('帧')}`),
+              h('span', null, T('手动逐帧')),
+              h('span', null, `${T('生命周期')} `, h('strong', null, `${Number(lifetime).toFixed(2)}s`)),
+              h('span', null, `${Math.round(Number(pixelSize) || 4)} px`),
+            ),
+            exportInfo && h('div', { className: 'vss-fx-export' },
+              h('div', { className: 'vss-fx-export-meta' },
+                h('strong', null, T('特效脚本包已生成')),
+                h('span', null, `${T('Godot 4 + Unity C# + 轨迹 JSON')} · ${formatBytes(exportInfo.zipBytes || 0)}`),
+              ),
+              h('a', {
+                className: 'vss-btn vss-btn--primary vss-btn--sm',
+                href: `${API_BASE}/projects/${project.id}/effects/${trackedEffect.id}/download`,
+                download: exportInfo.filename || undefined,
+              }, h(Icon, { name: 'download', size: 13 }), T('下载特效脚本包')),
+            ),
+            h('p', { className: 'vss-hint' },
+              engine === 'anormal'
+                ? T('Anormal VFX 预设帧已烘焙进导出包：Godot/Unity 播放脚本会跟随轨迹、缩放、旋转并按生命周期淡入淡出；逐像素消散在导出脚本中以透明度淡出近似。')
+                : engine === 'trajectory'
+                  ? T('轨迹笔触会沿画线方向从起点生长到终点，再按生命周期淡出；导出包包含烘焙的笔触帧图集与 Godot/Unity 播放脚本。')
+                  : T('分层像素特效：火焰与热烟、月牙刀光与火星、分叉雷链、星爆冲击、旋风气流和星核能量；淡入时从目标点成形，淡出时像素消散，生命周期与尾帧独立。')),
+            h('datalist', { id: 'vss-fx-element-options' }, FX_ELEMENT_PRESETS.map((name) => h('option', { key: name, value: T(name) }))),
+            ),
+          ),
+        ),
+      );
+    }
     function ExportPanel({ project, analysis, exportConfig, setExportConfig, exporting, onExport }) {
       const states = analysis.states || [];
       const frames = analysis.frames || [];
@@ -1238,7 +3879,7 @@ window.__ModuleLoader__.load({
       const update = (patch) => setExportConfig((current) => ({ ...current, ...patch }));
       const zipUrl = info ? `${API_BASE}/projects/${project.id}/exports/${info.id}/download` : null;
       const atlasUrl = info ? `${mediaUrl(project.id, `exports/${info.id}/files/atlas.json`)}?download=1` : null;
-      return h('section', { className: 'vss-card' },
+      return h('section', { className: 'vss-card vss-export-card' },
         h('div', { className: 'vss-card-head' },
           h('div', null,
             h('h2', { className: 'vss-card-title' }, h(Icon, { name: 'download', size: 15 }), T('导出序列帧')),
@@ -1679,6 +4320,14 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const resetExtractionSettings = () => {
+        const current = projectRef.current;
+        if (!current || busy || exporting || current.status?.state === 'running') return;
+        const defaults = { ...DEFAULT_CONFIG, ...(health?.defaults || {}) };
+        setDraft((previous) => resetExtractionDraft(previous, current.source, defaults));
+        setNotice({ kind: 'info', text: T('已恢复默认提取设置，点击“应用设置并重新提取”后生效。') });
+      };
+
       const cancelJob = async () => {
         const current = projectRef.current;
         if (!current || busy === 'cancel') return;
@@ -2089,7 +4738,10 @@ window.__ModuleLoader__.load({
         const left = h('div', { className: 'vss-side' },
           h(SettingsPanel, {
             project, draft, setDraftField: (patch) => setDraft((current) => ({ ...current, ...patch })),
-            health, limits, busy, running, exporting, onAnalyze: analyzeCurrent,
+            health, limits, busy, running, exporting, onAnalyze: analyzeCurrent, onReset: resetExtractionSettings,
+          }),
+          analysis && h(ExportPanel, {
+            project, analysis, exportConfig, setExportConfig, exporting, onExport: handleExport,
           }),
         );
         const right = h('div', { className: 'vss-main' },
@@ -2113,9 +4765,6 @@ window.__ModuleLoader__.load({
             states, selectedState, previewFrames, previewStep, previewPlaying, togglePreviewPlay,
             activeFrame, exportConfig, busy, savingStates, savingKey, exporting, canUndo, actions: stateActions,
           }),
-          analysis && h(ExportPanel, {
-            project, analysis, exportConfig, setExportConfig, exporting, onExport: handleExport,
-          }),
         );
         body = h('div', null,
           h(ProgressCard, { project, onCancel: cancelJob, cancelling: busy === 'cancel' }),
@@ -2128,6 +4777,11 @@ window.__ModuleLoader__.load({
             }, T('重新提取')),
           ),
           h('div', { className: 'vss-workspace' }, left, right),
+          analysis && h('div', { className: 'vss-workspace-full' },
+            h(EffectsPanel, {
+              project, analysis, selectedState, busy, running, exporting,
+              onProjectChange: (nextProject) => { if (nextProject?.id === activeIdRef.current) setProject(nextProject); },
+            })),
         );
       }
 

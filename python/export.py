@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 MAX_SHEET_EDGE = 8192
 MAX_SHEET_PIXELS = 62_000_000
 

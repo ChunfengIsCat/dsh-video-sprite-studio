@@ -1,7 +1,7 @@
 {
   "name": "dsh-video-sprite-studio",
-  "version": "1.0.1",
-  "description": "Video-to-sprite studio for DeepSeek Harness: drag in a video, matte the character locally, pick action keyframes, edit game-state segments, and export transparent per-state sprite sheets, Atlases and a ZIP.",
+  "version": "1.1.0",
+  "description": "Video-to-sprite studio for DeepSeek Harness: extract characters, split game-state animations, and author layered pixel VFX, 60 Anormal presets and five trajectory brushes with Godot/Unity export.",
   "license": "MIT",
   "author": "ChunfengIsCat",
   "homepage": "https://github.com/ChunfengIsCat/dsh-video-sprite-studio#readme",
@@ -25,6 +25,10 @@
     "chroma-key",
     "ffmpeg",
     "opencv",
+    "pixel-art",
+    "visual-effects",
+    "vfx",
+    "anormal",
     "web-ui"
   ],
   "type": "module",
@@ -38,14 +42,16 @@
   "files": [
     "index.js",
     "lib",
-    "python",
+    "vendor",
+    "python/*.py",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "assets/screenshots",
+    "assets",
     "screenshots.json",
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
     "LICENSE"
   ],
   "engines": {

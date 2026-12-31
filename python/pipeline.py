@@ -93,6 +93,40 @@ def clean_alpha(alpha: np.ndarray, cleanup: bool) -> np.ndarray:
     return alpha * dilated.astype(np.float32)
 
 
+def restore_enclosed_foreground(
+    foreground: np.ndarray,
+    rgb: np.ndarray,
+    background: np.ndarray | tuple[float, float, float],
+) -> np.ndarray:
+    """Restore enclosed cutouts that clearly do not match the backdrop.
+
+    GrabCut can label a pale skin patch as background when its colour is close
+    to the backdrop. If the patch is fully enclosed by the character outline,
+    it is foreground detail rather than backdrop; genuine background gaps
+    enclosed by limbs still match the backdrop and remain transparent.
+    """
+    if not HAS_CV2:
+        return foreground
+    reference = np.asarray(background, dtype=np.float32).reshape(3)
+    distance = np.sqrt(np.mean((rgb.astype(np.float32) - reference) ** 2, axis=2)) / 255.0
+    transparent = (foreground < 0.5).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(transparent, 8)
+    restore = np.zeros(count, dtype=bool)
+    height, width = transparent.shape
+    for label in range(1, count):
+        x, y, w, h, _ = stats[label]
+        if x == 0 or y == 0 or x + w == width or y + h == height:
+            continue
+        component = labels == label
+        if float(np.median(distance[component])) > 0.04:
+            restore[label] = True
+    if not restore.any():
+        return foreground
+    restored = foreground.copy()
+    restored[restore[labels]] = 1.0
+    return restored
+
+
 def feather_alpha(alpha: np.ndarray, feather: float) -> np.ndarray:
     if feather <= 0.01:
         return alpha
@@ -120,7 +154,11 @@ def alpha_static(rgb: np.ndarray, background: np.ndarray, tolerance: float, clea
     return clean_alpha(alpha, cleanup)
 
 
-def alpha_grabcut(rgb: np.ndarray, cleanup: bool) -> np.ndarray:
+def alpha_grabcut(
+    rgb: np.ndarray,
+    cleanup: bool,
+    background: np.ndarray | tuple[float, float, float] | None = None,
+) -> np.ndarray:
     if not HAS_CV2:
         height, width = rgb.shape[:2]
         return np.ones((height, width), dtype=np.float32)
@@ -135,7 +173,8 @@ def alpha_grabcut(rgb: np.ndarray, cleanup: bool) -> np.ndarray:
     border_pixels = small[border].astype(np.float32)
     border_median = np.median(border_pixels, axis=0)
     border_spread = float(np.mean(np.abs(border_pixels - border_median)))
-    distance_to_border = np.sqrt(np.mean((small.astype(np.float32) - border_median) ** 2, axis=2)) / 255.0
+    background_ref = border_median if background is None else np.asarray(background, dtype=np.float32).reshape(3)
+    distance_to_background = np.sqrt(np.mean((small.astype(np.float32) - background_ref) ** 2, axis=2)) / 255.0
     uniform_border = border_spread < 26.0
     bgr = cv2.cvtColor(small, cv2.COLOR_RGB2BGR)
     margin = max(2, min(sw, sh) // 80)
@@ -146,7 +185,15 @@ def alpha_grabcut(rgb: np.ndarray, cleanup: bool) -> np.ndarray:
     mask[:, :margin] = cv2.GC_BGD
     mask[:, -margin:] = cv2.GC_BGD
     if uniform_border:
-        mask[distance_to_border < 0.075] = cv2.GC_BGD
+        # Seed only backdrop pixels connected to the frame edge. Marking every
+        # pixel by colour alone also erases enclosed skin that merely resembles
+        # a pale backdrop.
+        similar = (distance_to_background < 0.075).astype(np.uint8)
+        _, labels = cv2.connectedComponents(similar, connectivity=8)
+        border_labels = np.unique(labels[border])
+        border_labels = border_labels[border_labels != 0]
+        if border_labels.size:
+            mask[np.isin(labels, border_labels)] = cv2.GC_BGD
     bgd = np.zeros((1, 65), dtype=np.float64)
     fgd = np.zeros((1, 65), dtype=np.float64)
     try:
@@ -156,6 +203,7 @@ def alpha_grabcut(rgb: np.ndarray, cleanup: bool) -> np.ndarray:
         rect = (margin, margin, max(1, sw - 2 * margin), max(1, sh - 2 * margin))
         cv2.grabCut(bgr, mask, rect, bgd, fgd, 3, cv2.GC_INIT_WITH_RECT)
     foreground = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 1.0, 0.0).astype(np.float32)
+    foreground = restore_enclosed_foreground(foreground, small, background_ref)
     if sw != width or sh != height:
         foreground = cv2.resize(foreground, (width, height), interpolation=cv2.INTER_LINEAR)
     return clean_alpha(np.clip(foreground, 0.0, 1.0), cleanup)
@@ -374,7 +422,7 @@ def main() -> int:
                     background_image = np.asarray(Image.fromarray(background_image).resize((width, height)), dtype=np.uint8)
             alpha = alpha_static(rgb, background_image, args.tolerance, bool(args.cleanup))
         elif used == "grabcut":
-            alpha = alpha_grabcut(rgb, bool(args.cleanup))
+            alpha = alpha_grabcut(rgb, bool(args.cleanup), samples["median_border"])
         else:  # none
             alpha = raw_alpha.copy() if raw_alpha is not None else np.ones((height, width), dtype=np.float32)
 
